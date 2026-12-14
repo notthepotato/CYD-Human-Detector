@@ -1,0 +1,40 @@
+name: Build and test
+
+# Runs the host unit tests and compiles the firmware on every push.
+on:
+  push:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  host-tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Unit tests (radar protocols, detector logic)
+        run: |
+          g++ -std=c++17 -Wall -Wextra -fsanitize=address,undefined -Iinclude \
+            host_tests/host_tests.cpp src/radar_protocol.cpp src/tracking_protocol.cpp src/detector.cpp \
+            -o host_tests/run
+          host_tests/run
+
+  firmware:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/cache@v4
+        with:
+          path: ~/.platformio
+          key: pio-${{ hashFiles('platformio.ini') }}
+      - run: pip install -U platformio
+      - name: Compile
+        run: pio run
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cyd-human-detector-firmware
+          path: .pio/build/cyd/firmware.bin
