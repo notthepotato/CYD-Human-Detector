@@ -200,3 +200,7 @@ host_tests/run
 | PlatformIO: `MissingPackageManifestError` | A download got cut off. Close VS Code, delete `platforms`, `packages`, `tools` and `.cache` in `C:\Users\<you>\.platformio` (leave `penv`), reopen and build again. |
 | Colors look inverted | Press the **BOOT** button once. |
 | The LED is lit when it should be off, and the colors are wrong | Your board's LED is wired the other way round: set `led_invert = on` in `config.txt`. |
+
+## License
+
+MIT, see [LICENSE](LICENSE). The prebuilt firmware in `prebuilt/` also contains the Arduino-ESP32 core and the libraries listed in `platformio.ini` (Adafruit BusIO, GFX and ILI9341, XPT2046_Bitbang), each under its own license.
