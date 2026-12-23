@@ -107,6 +107,18 @@ Either file works for either route: the full image is recognized and only its ap
 
 **Settings** has: **Detection** (range, angle, sensitivity, smoothing, hold time, echo and clutter filters), **Zones**, **Alerts & LED**, **Display** (units, brightness, dim when idle, color theme, trails, upside down, inverted colors, touch calibration), **Wi-Fi**, **Battery**, **Activity** (the last 20 visits), **Updates** and **System** (radar link health, memory, raw radar reports, save settings to the SD card, restart, reset). Use **−** / **+** (hold to repeat) and **‹** / **›**; drag a list to scroll. Changes take effect at once and are saved a moment later.
 
+## Distance check
+
+The radar module's own distance can be off by a foot or more, and by how much depends on the module and where it's mounted. If people read farther (or nearer) than they are:
+
+1. Measure a spot straight in front of the radar with a tape, for example 5 ft, and stand on it with nobody else in view.
+2. **Settings › Detection › Distance check**: set **Really at** to that distance. Sway a little so the radar keeps seeing you, wait about 3 seconds, tap **Save this spot**.
+3. Better: do it again at a second spot at least 6 ft (2 m) farther. With two spots it also corrects an error that grows with distance.
+
+![Distance check: it reads 5.0 ft, really at, save this spot, correction -2.0 ft](docs/images/distance-check.png)
+
+The correction applies to everything: the dots, the alert distance, zones and the log. Zones you drew before may need moving. In `config.txt` it's `distance_offset` (cm) and `distance_scale` (%).
+
 ## Zones
 
 Up to 4 rectangles on the floor, as the radar sees it:
@@ -179,6 +191,7 @@ Two equal resistors halve the voltage (a full cell's 4.2 V becomes 2.1 V, safe f
 | **NO RADAR** | Swap the TX/RX wires. Check VCC goes to VIN on P1 (5 V) and both GNDs are connected. |
 | Flips between **NO RADAR** and the radar | The radar keeps going quiet; the box counts how often ("Lost 12x"). Look for a loose wire, or weak power: try another USB cable or charger (the RD-03D draws bursts of over 200 mA). **Settings › System** shows the link's health. |
 | Only ever one dot, even with several people | The board's request for 3-person tracking didn't reach the radar: check the radar's RX wire (to IO22), then unplug and replug the board. |
+| The distance is wrong | Do the [distance check](#distance-check). |
 | People show up on the wrong side | **Swap left/right** in Detection. |
 | A dot where nobody is | Tap it, **Ignore spot**. For something that comes and goes (a fan, a curtain), draw an ignore zone over it, or turn on **Hide clutter**. |
 | Someone standing still disappears | The radar mostly sees movement. Raise the **hold time**; check **count still targets** is on. |

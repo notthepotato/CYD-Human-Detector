@@ -14,6 +14,7 @@
 #include <Arduino.h>
 #include <Preferences.h>
 #include <esp_random.h>
+#include <math.h>
 #include <qrcode.h>
 
 #include "calibration.h"
@@ -51,6 +52,8 @@ view::Anim gAnim;
 Person gPeople[PersonTracker::kMaxPeople];
 int gPeopleCount = 0;
 uint16_t gNearestCm = 0;
+float gReportedCm = 0;  // the nearest person, as the radar reports it (averaged over ~1 s)
+uint32_t gReportedMs = 0;
 uint8_t gHere = 0;  // people who count for the alert
 bool gNewReport = false;
 uint32_t gLastFrames = 0;
@@ -216,6 +219,27 @@ void offerSdUpdate(bool askedFor, uint32_t now) {
 
 // ------------------------------------------------------------------ radar and presence
 
+// Which of this report's targets is the nearest person, and how far the radar says they are.
+void updateReported(const float* reported, uint32_t now) {
+  Person people[PersonTracker::kMaxPeople];
+  RawReport raw[PersonTracker::kMaxRaw];
+  if (gTracker.people(people, PersonTracker::kMaxPeople) == 0 || people[0].coasting) return;
+  const Person& p = people[0];
+  int n = gTracker.raw(raw, PersonTracker::kMaxRaw), best = -1;
+  float bestMm = 1500;
+  for (int i = 0; i < n; i++) {
+    float mm = hypotf(raw[i].d.xMm - p.xMm, raw[i].d.yMm - p.yMm);
+    if (raw[i].fate == RawFate::Used && mm < bestMm) {
+      bestMm = mm;
+      best = i;
+    }
+  }
+  if (best < 0) return;
+  bool fresh = gReportedCm <= 0 || fabsf(reported[best] - gReportedCm) > 100;
+  gReportedCm = fresh ? reported[best] : gReportedCm + (reported[best] - gReportedCm) * 0.1f;
+  gReportedMs = now;
+}
+
 void handleRadar(uint32_t now) {
   bool connected = radar::connected(now);
   if (!connected && gWasConnected) gTracker.reset();
@@ -225,19 +249,24 @@ void handleRadar(uint32_t now) {
     gLastFrames = frames;
     const TrackingReading& r = radar::latest();
     Detection d[kMaxTracks];
+    float reported[kMaxTracks];  // distance before the correction, for the distance check
     int n = 0;
     for (const Track& t : r.tracks) {
       if (!t.valid) continue;
       d[n].xMm = gSettings.mirror ? (int16_t)-t.xMm : t.xMm;
       d[n].yMm = t.yMm;
       d[n].speedCmS = t.speedCmS;
+      reported[n] = hypotf(t.xMm, t.yMm) / 10.0f;
+      correctPosition(d[n].xMm, d[n].yMm, gSettings.distanceOffsetCm, gSettings.distanceScale);
       n++;
     }
     gTracker.update(d, n, now, gTrackerCfg);
+    updateReported(reported, now);
     gNewReport = true;
   }
 
   gPeopleCount = gTracker.people(gPeople, PersonTracker::kMaxPeople);
+  if (gPeopleCount == 0 || now - gReportedMs > 3000) gReportedCm = 0;
   gNearestCm = 0;
   gHere = 0;
   int zone = -1;
@@ -540,6 +569,8 @@ void fillStatus(ui::Status& st, uint32_t now) {
   st.qr = gQrSize ? gQr : nullptr;
   st.qrSize = gQrSize;
   net::clockText(r.clock, sizeof(r.clock));
+
+  st.reportedCm = gReportedCm;
 
   st.batteryReading = outputs::batteryValid();
   st.batteryVolts = outputs::batteryVolts();

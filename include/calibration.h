@@ -34,6 +34,20 @@ void touchToScreen(const TouchCal& cal, float rawX, float rawY, uint8_t rotation
 // Rough sanity check for a stored calibration (garbage in flash, a bad tap).
 bool touchCalLooksSane(const TouchCal& cal);
 
+// ------------------------------------------------------------------ distance
+//
+// The radar module's own distance can be off by a foot or more. Standing at known distances gives
+//   real = reported * scale + offset
+// One point sets the offset; points at least 1 m apart also set the scale.
+
+constexpr int kMaxDistancePoints = 4;
+
+// False (nothing changed) if the points don't give a believable correction.
+bool fitDistance(const float* reportedCm, const float* realCm, int count, int16_t& offsetCm, uint8_t& scalePercent);
+
+// Moves a reported position nearer or farther along its own direction.
+void correctPosition(int16_t& xMm, int16_t& yMm, int16_t offsetCm, uint8_t scalePercent);
+
 // ------------------------------------------------------------------ battery
 
 // The battery's voltage from the ADC pin's millivolts.

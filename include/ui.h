@@ -46,6 +46,8 @@ struct Status {
   const uint8_t* qr = nullptr;  // QR code modules, row by row, 1 = dark
   int qrSize = 0;
 
+  float reportedCm = 0;         // the nearest person's distance as the radar reports it, 0 = nobody
+
   // Battery
   bool batteryReading = false;
   float batteryVolts = 0;
@@ -114,6 +116,7 @@ class Ui {
     Updates,
     System,
     Calibrate,
+    Distance,
   };
   void openPage(Page page);
   Page page() const { return page_; }
@@ -209,6 +212,12 @@ class Ui {
   enum class ZoneMode : uint8_t { Idle, FirstCorner, SecondCorner } zoneMode_ = ZoneMode::Idle;
   int zoneSel_ = -1;
   float cornerX_ = 0, cornerY_ = 0;
+
+  // distance check
+  uint16_t distRealCm_ = 152;  // where the person says they're standing
+  float distReported_[kMaxDistancePoints] = {}, distReal_[kMaxDistancePoints] = {};
+  int distCount_ = 0;
+  float lastReportedCm_ = 0;
 
   // calibration
   bool calFirstRun_ = false;

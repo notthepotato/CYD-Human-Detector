@@ -43,6 +43,9 @@ struct Settings {
   bool stillTargets = true;     // count reports with a speed of 0
   bool mirror = false;          // swap left and right (depends on how the radar is mounted)
 
+  int16_t distanceOffsetCm = 0;    // correction for the radar's own distance error (-300..300)
+  uint8_t distanceScale = 100;     // ... in % (60..140): real = reported x scale + offset
+
   // Alerts
   uint16_t alertCm = 610;       // a person counts as "here" within this distance (30..800): 20 ft
   uint16_t clearSeconds = 3;    // nobody for this long -> clear again (1..600)

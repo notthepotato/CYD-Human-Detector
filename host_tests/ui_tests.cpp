@@ -265,7 +265,29 @@ static void testCalibration() {
   CHECK(!r.ui.calibrating() && r.got(ui::Action::CalibrationCancelled));
 }
 
+static void testDistanceCheck() {
+  Rig r;
+  r.ui.openPage(ui::Ui::Page::Distance);
+  r.press(100, Rig::row(2));  // nobody there: can't save
+  CHECK(r.actions().empty() && r.s.distanceOffsetCm == 0);
+  r.st.reportedCm = 213;  // the radar says 7 ft
+  r.press(296, Rig::row(1));  // Really at: 5 ft -> 6 ft and back; nothing changes until it's saved
+  r.press(186, Rig::row(1));
+  CHECK(r.actions().empty());
+  r.press(100, Rig::row(2));
+  CHECK(r.got(ui::Action::SettingsChanged) && r.s.distanceScale == 100 && abs(r.s.distanceOffsetCm + 61) <= 1);
+  r.now += 3000;  // the message goes away
+  r.st.reportedCm = 518;  // a second spot: 17 ft, really 13 ft
+  for (int i = 0; i < 8; i++) r.press(296, Rig::row(1));
+  r.press(100, Rig::row(2));
+  CHECK(r.got(ui::Action::SettingsChanged) && r.s.distanceScale == 80);
+  CHECK(fabs(518 * r.s.distanceScale / 100.0 + r.s.distanceOffsetCm - 396) < 5);
+  r.press(20, 16);
+  CHECK(r.ui.page() == ui::Ui::Page::Detection);
+}
+
 int main() {
+  testDistanceCheck();
   testNavigation();
   testDialogs();
   testPersonPopup();

@@ -32,7 +32,9 @@ enum RowId : uint8_t {
   // menu
   R_Detection, R_Zones, R_Alerts, R_Display, R_Wifi, R_Battery, R_Activity, R_Updates, R_System,
   // detection
-  R_Range, R_Fov, R_Sensitivity, R_Smoothing, R_Hold, R_Ghost, R_Clutter, R_ClutterSeconds, R_Still, R_Mirror,
+  R_Range, R_Fov, R_Sensitivity, R_Smoothing, R_Hold, R_Ghost, R_Clutter, R_ClutterSeconds, R_Still, R_Mirror, R_Distance,
+  // distance check
+  R_DistHelp, R_DistNow, R_DistReal, R_DistSave, R_DistState, R_DistClear,
   // alerts
   R_AlertDistance, R_ZonesNote, R_Clear, R_Beeps, R_BeepHz, R_Volume, R_TestBeep, R_LedMode, R_LedColor,
   R_LedBrightness, R_LedInvert, R_Log,
@@ -185,6 +187,7 @@ Ui::Page Ui::parent() const {
     case Page::Radar: return Page::Radar;
     case Page::Menu: return Page::Radar;
     case Page::WifiQr: return Page::Wifi;
+    case Page::Distance: return Page::Detection;
     case Page::Calibrate: return calReturn_;
     default: return Page::Menu;
   }
@@ -219,6 +222,7 @@ const char* Ui::title() const {
     case Page::Activity: return "Activity";
     case Page::Updates: return "Updates";
     case Page::System: return "System";
+    case Page::Distance: return "Distance check";
     default: return "";
   }
 }
@@ -306,7 +310,33 @@ int Ui::buildRows(const Status& st, Row* rows) const {
       add(Kind::Number, R_ClutterSeconds, "Clutter after", v, s.clutterFilter);
       toggle(R_Still, "Count still targets", s.stillTargets);
       toggle(R_Mirror, "Swap left/right", s.mirror);
+      add(Kind::Link, R_Distance, "Distance check", s.distanceOffsetCm || s.distanceScale != 100 ? "Corrected" : "");
       break;
+
+    case Page::Distance: {
+      if (st.reportedCm > 0) {
+        float cm = st.reportedCm * s.distanceScale / 100.0f + s.distanceOffsetCm;
+        formatDistance((uint16_t)(cm < 10 ? 10 : cm), s.useFeet, v, sizeof(v));
+      } else {
+        snprintf(v, sizeof(v), "Nobody");
+      }
+      add(Kind::Info, R_DistNow, "It reads", v);
+      formatLong(distRealCm_, s.useFeet, v, sizeof(v));
+      add(Kind::Number, R_DistReal, "Really at", v);
+      add(Kind::Button, R_DistSave, "Save this spot", "", st.reportedCm > 0);
+      add(Kind::Text, R_DistHelp, "Stand alone on a tape-measured spot, sway a bit for 3 seconds, save. "
+                                  "Then again 6 ft (2 m) farther.");
+      if (s.distanceOffsetCm == 0 && s.distanceScale == 100) {
+        snprintf(v, sizeof(v), "None");
+      } else if (s.useFeet) {
+        snprintf(v, sizeof(v), "%+.1f ft, x%.2f", s.distanceOffsetCm / 30.48f, s.distanceScale / 100.0f);
+      } else {
+        snprintf(v, sizeof(v), "%+.2f m, x%.2f", s.distanceOffsetCm / 100.0f, s.distanceScale / 100.0f);
+      }
+      add(Kind::Info, R_DistState, "Correction", v);
+      add(Kind::Danger, R_DistClear, "Remove correction");
+      break;
+    }
 
     case Page::Alerts:
       formatLong(s.alertCm, s.useFeet, v, sizeof(v));
@@ -470,6 +500,42 @@ void Ui::activate(const Row& row, int delta, uint32_t nowMs) {
     case R_ClutterSeconds: s.clutterSeconds = (uint16_t)clampInt(s.clutterSeconds / 10 * 10 + 10 * delta, 10, 600); break;
     case R_Still: s.stillTargets = !s.stillTargets; break;
     case R_Mirror: s.mirror = !s.mirror; break;
+    case R_Distance:
+      distCount_ = 0;
+      openPage(Page::Distance);
+      return;
+
+    // distance check
+    case R_DistReal: distRealCm_ = stepDistance(distRealCm_, delta, s.useFeet, 60, 800); return;
+    case R_DistSave: {
+      if (lastReportedCm_ <= 0) return;
+      int i = 0;  // the same spot again replaces the earlier try; when full, the oldest goes
+      while (i < distCount_ && fabsf(distReal_[i] - distRealCm_) > 20) i++;
+      if (i == kMaxDistancePoints) {
+        for (int k = 1; k < kMaxDistancePoints; k++) {
+          distReported_[k - 1] = distReported_[k];
+          distReal_[k - 1] = distReal_[k];
+        }
+        i--;
+      }
+      distReported_[i] = lastReportedCm_;
+      distReal_[i] = distRealCm_;
+      if (i >= distCount_) distCount_ = i + 1;
+      if (!fitDistance(distReported_, distReal_, distCount_, s.distanceOffsetCm, s.distanceScale)) {
+        distCount_ = 0;
+        toast("Those don't add up: check the spot, retry", nowMs);
+        return;
+      }
+      char msg[48];
+      snprintf(msg, sizeof(msg), "Saved: corrected from %d spot%s", distCount_, distCount_ == 1 ? "" : "s");
+      toast(msg, nowMs);
+      break;
+    }
+    case R_DistClear:
+      s.distanceOffsetCm = 0;
+      s.distanceScale = 100;
+      distCount_ = 0;
+      break;
 
     // alerts
     case R_AlertDistance: s.alertCm = stepDistance(s.alertCm, delta, s.useFeet, 30, 800); break;
@@ -951,6 +1017,7 @@ void Ui::drawHeader(Canvas8& c, const char* text) const {
 
 void Ui::drawList(Canvas8& c, const Status& st) {
   rowCount_ = buildRows(st, rows_);
+  lastReportedCm_ = st.reportedCm;
   contentH_ = rowCount_ * kRowH;
   int maxScroll = contentH_ - kListH;
   scroll_ = clampInt(scroll_, 0, maxScroll > 0 ? maxScroll : 0);

@@ -191,6 +191,10 @@ const KeyInfo kKeys[] = {
     {"clutter_seconds", nullptr, false},
     {"still_targets", "\n# Count reports of things that aren't moving at all (on / off).\n", false},
     {"mirror", "\n# Swap left and right, if people show up on the wrong side (on / off).\n", false},
+    {"distance_offset", "\n# Correct the radar's distance if it reads too far or too near: centimeters added to\n"
+                        "# every reading (negative = nearer), after multiplying by distance_scale (%).\n"
+                        "# Easiest to set on the screen: Settings > Detection > Distance check.\n", false},
+    {"distance_scale", nullptr, false},
     {"alert_distance", "\n# ---------------------------------------------------------------- alerts\n"
                        "\n"
                        "# Someone counts as \"here\" within this distance (unless alert zones are set).\n", false},
@@ -446,6 +450,12 @@ ConfigLine applySetting(const char* key, const char* value, Settings& s, char* w
   } else if (equalsNoCase(key, "mirror")) {
     if (!parseOnOff(value, on)) return fail(why, whyLen, "mirror: on or off");
     s.mirror = on;
+  } else if (equalsNoCase(key, "distance_offset")) {
+    if (!parseLong(value, -300, 300, n)) return fail(why, whyLen, "distance_offset: -300 to 300 (cm)");
+    s.distanceOffsetCm = (int16_t)n;
+  } else if (equalsNoCase(key, "distance_scale")) {
+    if (!parseLong(value, 60, 140, n)) return fail(why, whyLen, "distance_scale: 60 to 140 (%)");
+    s.distanceScale = (uint8_t)n;
   } else if (equalsNoCase(key, "alert_distance")) {
     if (!parseDistanceCm(value, 30, 800, n)) return fail(why, whyLen, "alert_distance: 1 ft to 26 ft (0.3 m to 8 m)");
     s.alertCm = (uint16_t)n;
@@ -598,6 +608,10 @@ bool formatSetting(const char* key, const Settings& s, char* out, size_t outLen)
     onOff(s.stillTargets);
   } else if (!strcmp(key, "mirror")) {
     onOff(s.mirror);
+  } else if (!strcmp(key, "distance_offset")) {
+    snprintf(out, outLen, "%d", s.distanceOffsetCm);
+  } else if (!strcmp(key, "distance_scale")) {
+    snprintf(out, outLen, "%u", s.distanceScale);
   } else if (!strcmp(key, "alert_distance")) {
     formatDistanceSetting(s.alertCm, s.useFeet, out, outLen);
   } else if (!strcmp(key, "clear_seconds")) {

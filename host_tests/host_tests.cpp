@@ -766,7 +766,45 @@ static void testCalibration() {
   }
 }
 
+static void testDistance() {
+  int16_t off = 7;
+  uint8_t scale = 99;
+  // One spot: 5 ft away, reported as 7 ft.
+  float rep1[] = {213}, real1[] = {152};
+  CHECK(fitDistance(rep1, real1, 1, off, scale) && off == -61 && scale == 100);
+  int16_t x = 1200, y = 1759;  // 213 cm away, off to the side
+  float angle = atan2f(x, y);
+  correctPosition(x, y, off, scale);
+  CHECK(near(hypotf(x, y), 1520, 6) && near(atan2f(x, y), angle, 0.002f));  // nearer, same direction
+  // Two spots where the error grows: real = reported * 0.8 - 10.
+  float rep2[] = {200, 500}, real2[] = {150, 390};
+  CHECK(fitDistance(rep2, real2, 2, off, scale) && scale == 80 && off == -10);
+  // Two spots close together: only the offset, no wild slope.
+  float rep3[] = {200, 230}, real3[] = {150, 210};
+  CHECK(fitDistance(rep3, real3, 2, off, scale) && scale == 100 && off == -35);
+  // Nonsense: refused, nothing changed.
+  float rep4[] = {200, 500}, real4[] = {400, 100};
+  CHECK(!fitDistance(rep4, real4, 2, off, scale) && scale == 100 && off == -35);
+  float rep5[] = {700}, real5[] = {100};
+  CHECK(!fitDistance(rep5, real5, 1, off, scale) && !fitDistance(rep5, real5, 0, off, scale));
+  // Never at or behind the radar; no correction leaves positions alone.
+  x = 0, y = 300;
+  correctPosition(x, y, -100, 100);
+  CHECK(x == 0 && y == 100);
+  x = -500, y = 900;
+  correctPosition(x, y, 0, 100);
+  CHECK(x == -500 && y == 900);
+
+  Settings s;
+  char v[96];
+  CHECK(line("distance_offset = -61", s) == ConfigLine::Applied && s.distanceOffsetCm == -61);
+  CHECK(line("distance_scale = 80", s) == ConfigLine::Applied && s.distanceScale == 80);
+  CHECK(line("distance_scale = 20", s) == ConfigLine::Error && line("distance_offset = 400", s) == ConfigLine::Error);
+  CHECK(formatSetting("distance_offset", s, v, sizeof(v)) && strcmp(v, "-61") == 0);
+}
+
 int main() {
+  testDistance();
   testProtocol();
   testPresence();
   testSettings();

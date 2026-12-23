@@ -39,6 +39,12 @@ still_targets = on
 # Swap left and right, if people show up on the wrong side (on / off).
 mirror = off
 
+# Correct the radar's distance if it reads too far or too near: centimeters added to
+# every reading (negative = nearer), after multiplying by distance_scale (%).
+# Easiest to set on the screen: Settings > Detection > Distance check.
+distance_offset = 0
+distance_scale = 100
+
 # ---------------------------------------------------------------- alerts
 
 # Someone counts as "here" within this distance (unless alert zones are set).

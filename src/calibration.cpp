@@ -54,6 +54,45 @@ bool touchCalLooksSane(const TouchCal& c) {
   return sx > 0.02f && sx < 0.4f && sy > 0.02f && sy < 0.4f && fabsf(c.c) < 2000 && fabsf(c.f) < 2000;
 }
 
+bool fitDistance(const float* rep, const float* real, int n, int16_t& offsetCm, uint8_t& scalePercent) {
+  if (n < 1) return false;
+  float mr = 0, ma = 0, lo = rep[0], hi = rep[0];
+  for (int i = 0; i < n; i++) {
+    mr += rep[i] / n;
+    ma += real[i] / n;
+    if (rep[i] < lo) lo = rep[i];
+    if (rep[i] > hi) hi = rep[i];
+  }
+  float scale = 1.0f;
+  if (hi - lo >= 100.0f) {  // least squares line; closer together, noise would swing the slope
+    float num = 0, den = 0;
+    for (int i = 0; i < n; i++) {
+      num += (rep[i] - mr) * (real[i] - ma);
+      den += (rep[i] - mr) * (rep[i] - mr);
+    }
+    scale = num / den;
+    if (scale < 0.6f || scale > 1.4f) return false;
+  }
+  long percent = lroundf(scale * 100.0f);
+  long offset = lroundf(ma - mr * percent / 100.0f);
+  if (offset < -300 || offset > 300) return false;
+  scalePercent = (uint8_t)percent;
+  offsetCm = (int16_t)offset;
+  return true;
+}
+
+void correctPosition(int16_t& x, int16_t& y, int16_t offsetCm, uint8_t scalePercent) {
+  if (offsetCm == 0 && scalePercent == 100) return;
+  float r = sqrtf((float)x * x + (float)y * y);
+  if (r < 1.0f) return;
+  float want = r * scalePercent / 100.0f + offsetCm * 10.0f;
+  if (want < 100.0f) want = 100.0f;  // never at or behind the radar
+  float k = want / r;
+  auto clamp = [](float v) { return (int16_t)lroundf(v > 32000 ? 32000 : (v < -32000 ? -32000 : v)); };
+  x = clamp(x * k);
+  y = clamp(y * k);
+}
+
 float batteryVolts(uint32_t pinMv, uint16_t divider100, int16_t offsetMv) {
   float v = pinMv * (divider100 / 100.0f) + offsetMv;
   return v > 0 ? v / 1000.0f : 0.0f;

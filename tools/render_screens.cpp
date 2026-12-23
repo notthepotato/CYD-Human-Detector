@@ -70,7 +70,7 @@ struct Scene {
 
   Scene() {
     ui.begin(&settings);
-    status.version = "2.0.0";
+    status.version = "2.1.0";
     status.built = "2026-12-23 21:05 UTC";
     status.radar.settings = &settings;
     status.radar.radarConnected = true;
@@ -246,6 +246,11 @@ int main(int argc, char** argv) {
     s.shot("settings-menu");
     s.ui.openPage(ui::Ui::Page::Detection);
     s.shot("settings-detection");
+    s.settings.distanceOffsetCm = -61;
+    s.status.reportedCm = 213;
+    s.ui.openPage(ui::Ui::Page::Distance);
+    s.shot("distance-check");
+    s.settings.distanceOffsetCm = 0;
     s.ui.openPage(ui::Ui::Page::Alerts);
     s.shot("settings-alerts");
     s.ui.openPage(ui::Ui::Page::Display);
@@ -276,7 +281,7 @@ int main(int argc, char** argv) {
 
     s.status.sdCard = true;
     s.status.sdUpdateFound = true;
-    snprintf(s.status.sdUpdateVersion, sizeof(s.status.sdUpdateVersion), "2.1.0");
+    snprintf(s.status.sdUpdateVersion, sizeof(s.status.sdUpdateVersion), "2.2.0");
     s.ui.openPage(ui::Ui::Page::Updates);
     s.shot("settings-updates");
 
@@ -311,9 +316,9 @@ int main(int argc, char** argv) {
     view::SplashLine lines[] = {
         {"SD card: logging to detector/log.csv", view::Tone::Good},
         {"Wi-Fi: joining Home...", view::Tone::Dim},
-        {"Updated from 1.9.0", view::Tone::Good},
+        {"Updated from 2.0.0", view::Tone::Good},
     };
-    view::drawSplash(gCanvas, "2.0.0", lines, 3);
+    view::drawSplash(gCanvas, "2.1.0", lines, 3);
     save("splash");
   }
   printf("done\n");

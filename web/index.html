@@ -263,7 +263,9 @@ const FORM=[
   ["clutter_filter","Hide clutter","bool","Spots that keep showing up in one place but never move around, like a fan"],
   ["clutter_seconds","Clutter after","num",10,600,"",10," s"],
   ["still_targets","Count still targets","bool","Reports of things that aren't moving at all"],
-  ["mirror","Swap left and right","bool","If people show up on the wrong side"]]],
+  ["mirror","Swap left and right","bool","If people show up on the wrong side"],
+  ["distance_offset","Distance correction","num",-300,300,"If it reads too far, go negative. The detector can work it out: Settings › Detection › Distance check",5," cm"],
+  ["distance_scale","Distance scale","num",60,140,"Only if the error grows with distance",1,"%"]]],
  ["Alerts & LED",[
   ["alert_distance","Alert distance","dist",30,800,"Someone counts as here within this (when no alert zones are set)"],
   ["clear_seconds","Clear after","num",1,120,"Seconds with nobody before it shows CLEAR",1," s"],
