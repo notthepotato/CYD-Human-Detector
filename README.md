@@ -63,13 +63,13 @@ A standalone people detector built from two cheap parts: the **ESP32-2432S028R "
 
 Version 2 uses a new flash layout (room for wireless updates), so the first install is over USB, once. Your settings in `config.txt` carry over.
 
-**From the browser, nothing to install:** download `cyd-human-detector-full.bin` from the [latest release](https://github.com/notthepotato/cyd-human-detector/releases/latest) (or [`prebuilt/`](prebuilt/)), open [espressif.github.io/esptool-js](https://espressif.github.io/esptool-js/) in Chrome or Edge, click **Connect** and pick the board's port, set the flash address to **0x0**, choose the file, and click **Program**.
+**From the browser, nothing to install:** download [`cyd-human-detector-full.bin`](https://github.com/notthepotato/cyd-human-detector/raw/master/prebuilt/cyd-human-detector-full.bin) from [`prebuilt/`](prebuilt/) (or a [release](https://github.com/notthepotato/cyd-human-detector/releases)), open [espressif.github.io/esptool-js](https://espressif.github.io/esptool-js/) in Chrome or Edge, click **Connect** and pick the board's port, set the flash address to **0x0**, choose the file, and click **Program**.
 
 **With PlatformIO** (VS Code on Windows): open this folder, click **✓ Build**, then **→ Upload**. If it stalls at "Connecting…", hold **BOOT** on the back until the upload starts. If no COM port shows up, Windows needs the driver for the board's USB chip (CH340 or CP210x, printed next to the USB port).
 
 ### After that: over Wi-Fi or the SD card
 
-- **Web app:** **Update** tab → choose `cyd-human-detector-update.bin` → **Install**. The file is checked before anything is written (right chip, really Human Detector firmware, which version), and the progress shows on the detector's screen.
+- **Web app:** **Update** tab → choose [`cyd-human-detector-update.bin`](https://github.com/notthepotato/cyd-human-detector/raw/master/prebuilt/cyd-human-detector-update.bin) → **Install**. The file is checked before anything is written (right chip, really Human Detector firmware, which version), and the progress shows on the detector's screen.
 - **SD card:** put the `.bin` in the card's top folder (or `detector/`) and start the board. It asks whether to install it; or go to **Settings › Updates › Check the SD card**. After installing, the file is renamed `….bin.installed` so it isn't offered again.
 
 Either file works for either route: the full image is recognized and only its app part is installed.
@@ -186,7 +186,7 @@ Two equal resistors halve the voltage (a full cell's 4.2 V becomes 2.1 V, safe f
 | Colors look inverted | Press **BOOT** on the radar page (or Display › Invert colors). |
 | Can't find the web app on home Wi-Fi | Use the IP address shown on the detector's screen (top right); some networks block `.local` names. |
 | The phone drops off the hotspot | It has no internet, and some phones switch away from such networks: when the phone asks, choose to stay connected. |
-| Update refused: "That's not Human Detector firmware" | Use `cyd-human-detector-update.bin` (or `-full.bin`) from this project's releases. |
+| Update refused: "That's not Human Detector firmware" | Use `cyd-human-detector-update.bin` (or `-full.bin`) from [`prebuilt/`](prebuilt/) or a release. |
 | PlatformIO: `MissingPackageManifestError` | A download got cut off. Close VS Code, delete `platforms`, `packages`, `tools` and `.cache` in `C:\Users\<you>\.platformio` (leave `penv`), reopen and build again. |
 
 ## For developers
@@ -216,7 +216,7 @@ g++ -std=c++17 -DPROGMEM= -Iinclude -Itools/host_stubs -I".pio/libdeps/cyd/Adafr
 - `tools/mock_server.py`: a fake detector for working on the web app (`python3 tools/mock_server.py`, then http://localhost:8080). `tools/web_test.py` drives it in a browser.
 - `tools/render_screens.py`: renders `docs/images/` from the firmware's drawing code.
 
-**Releasing:** bump `FW_VERSION` in `include/firmware_image.h`, push, then push a tag `v<version>`: GitHub Actions builds and publishes both `.bin` files as a release.
+**Releasing:** bump `FW_VERSION` in `include/firmware_image.h`, copy the two new `.bin` files into `prebuilt/`, push, then push a tag `v<version>` (or create a release with that tag on GitHub): GitHub Actions builds both `.bin` files and attaches them to the release.
 
 ## License
 
