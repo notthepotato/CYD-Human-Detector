@@ -94,5 +94,10 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "${GITHUB_REF_NAME}" dist/*.bin --title "Human Detector ${GITHUB_REF_NAME}" \
-            --notes "**Update over Wi-Fi or SD card:** cyd-human-detector-update.bin. **First install, or from version 1.x (USB):** cyd-human-detector-full.bin, flashed at 0x0. See the README."
+          # The release may already exist (made by hand): then just replace its files with these.
+          if gh release view "${GITHUB_REF_NAME}" > /dev/null 2>&1; then
+            gh release upload "${GITHUB_REF_NAME}" dist/*.bin --clobber
+          else
+            gh release create "${GITHUB_REF_NAME}" dist/*.bin --title "Human Detector ${GITHUB_REF_NAME}" \
+              --notes "**Update over Wi-Fi or SD card:** cyd-human-detector-update.bin. **First install, or from version 1.x (USB):** cyd-human-detector-full.bin, flashed at 0x0. See the README."
+          fi
