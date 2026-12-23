@@ -3,7 +3,7 @@
 // From the cyd-human-detector folder:
 //
 //   g++ -std=c++17 -Iinclude host_tests/host_tests.cpp src/tracking_protocol.cpp src/tracker.cpp
-//       src/settings.cpp src/detector.cpp src/firmware_image.cpp src/calibration.cpp -o host_tests/run
+//       src/settings.cpp src/detector.cpp src/firmware_image.cpp src/calibration.cpp src/field_cal.cpp -o host_tests/run
 //   host_tests/run
 #include <math.h>
 #include <stdio.h>
@@ -16,6 +16,7 @@
 
 #include "calibration.h"
 #include "detector.h"
+#include "field_cal.h"
 #include "firmware_image.h"
 #include "settings.h"
 #include "tracker.h"
@@ -215,6 +216,8 @@ static void testSettings() {
     a.batteryDivider = 320;
     a.batteryOffsetMv = -45;
     a.zones[0] = {ZoneType::Ignore, -120, 50, 30, 200};
+    a.steadyFilter = 2;
+    for (int c : {0, 77, 191}) a.fieldMap.set(c);
     a.zones[2] = {ZoneType::Alert, 100, 300, 250, 500};
     std::string text = allSettings(a);
     Settings b;
@@ -271,7 +274,7 @@ static void testSettings() {
   CHECK(line("field_of_view = 45", s) == ConfigLine::Applied && s.fovDeg == 45);
   CHECK(line("field_of_view = 70", s) == ConfigLine::Error);
   CHECK(line("sensitivity = Strict", s) == ConfigLine::Applied && s.sensitivity == 2);
-  CHECK(line("sensitivity = max", s) == ConfigLine::Error);
+  CHECK(line("sensitivity = most", s) == ConfigLine::Error);
   CHECK(line("hold_time = 0.25", s) == ConfigLine::Applied && s.holdMs == 250);
   CHECK(line("hold_time = 11", s) == ConfigLine::Error);
   CHECK(line("led = status", s) == ConfigLine::Applied && s.ledMode == LedMode::Status);
@@ -803,7 +806,201 @@ static void testDistance() {
   CHECK(formatSetting("distance_offset", s, v, sizeof(v)) && strcmp(v, "-61") == 0);
 }
 
+// ------------------------------------------------------------------ field calibration
+
+// What the radar reports, 10 times a second, in a made-up field.
+struct Field {
+  std::mt19937 rng;
+  bool carried;  // walls and metal drift past as it moves, in short jumpy bursts
+  bool fan;      // something moving in one place, seen on and off
+  bool person;
+  float bx = 0, by = 0;
+  int burst = 0;
+  float angle = 0;
+
+  Field(uint32_t seed, bool c, bool f, bool p) : rng(seed), carried(c), fan(f), person(p) {}
+  float rnd(float a, float b) { return std::uniform_real_distribution<float>(a, b)(rng); }
+  int step(Detection* d) {
+    int n = 0;
+    auto add = [&](float x, float y, float noise) {
+      std::normal_distribution<float> g(0, noise);
+      if (n < 3) d[n++] = {(int16_t)(x + g(rng)), (int16_t)fmaxf(100, y + g(rng)), 40};
+    };
+    if (person) {
+      angle += 0.03f;
+      if (rnd(0, 1) > 0.08f) add(1200 * sinf(angle), 3000 + 1300 * sinf(angle * 0.6f), 60);
+    }
+    if (fan && rnd(0, 1) < 0.6f) add(1500, 2300, 90);
+    if (carried) {
+      if (burst == 0 && rnd(0, 1) < 0.08f) {
+        burst = (int)rnd(3, 12);
+        bx = rnd(-3000, 3000);
+        by = rnd(1500, 6500);
+      }
+      if (burst > 0) {
+        burst--;
+        by -= rnd(50, 150);
+        add(bx, by, 280);
+      }
+    }
+    return n;
+  }
+};
+
+static void walk(FieldCalibration& cal, Field& f, uint32_t& now, int ms, const Settings& s) {
+  cal.start(now);
+  while (!cal.recording()) cal.tick(now += 10, s, true, true);
+  for (int t = 0; t < ms && cal.recording(); t += 100) {
+    Detection d[3];
+    int n = f.step(d);
+    cal.addReport(d, n, now);
+    cal.tick(now += 100, s, true, true);
+  }
+  if (cal.recording()) cal.finishWalk();
+}
+
+static void tune(FieldCalibration& cal, uint32_t now, const Settings& s) {
+  int ticks = 0;
+  while (cal.phase() == FieldCalibration::Phase::Tuning && ticks++ < 100000) cal.tick(now, s, true, true);
+  CHECK(cal.phase() == FieldCalibration::Phase::Done);
+}
+
+// Runs the tracker on a fresh stretch of the field: the share of time someone shows.
+static float shownShare(const Settings& s, Field f, int reports) {
+  PersonTracker t;
+  TrackerConfig cfg = trackerConfigFrom(s);
+  int shown = 0;
+  for (int i = 0; i < reports; i++) {
+    Detection d[3];
+    int n = f.step(d);
+    t.update(d, n, 1000 + i * 100, cfg);
+    shown += t.peopleCount() > 0;
+  }
+  return (float)shown / reports;
+}
+
+static void testFieldCalibration() {
+  using P = FieldCalibration::Phase;
+  uint32_t now = 5000;
+  {  // Carried through a field of walls and metal, then with a friend.
+    Settings s;
+    FieldCalibration cal;
+    cal.open();
+    Field empty(1, true, false, false), withFriend(2, true, false, true);
+    walk(cal, empty, now, 90000, s);
+    CHECK(cal.phase() == P::FriendReady);
+    walk(cal, withFriend, now, 60000, s);
+    tune(cal, now, s);
+    CHECK(cal.improved() && cal.friendUsed() && cal.after().falseTime < cal.before().falseTime * 0.4f);
+    CHECK(cal.after().seen > 0.85f);
+    Settings tuned = s;
+    cal.apply(tuned);
+    CHECK(tuned.fieldMap.count() < 25);  // walls drifting past don't make a map
+    // The proof: a walk it has never seen.
+    float before = shownShare(s, Field(77, true, false, false), 3000);
+    float after = shownShare(tuned, Field(77, true, false, false), 3000);
+    float seen = shownShare(tuned, Field(78, true, false, true), 1500);
+    printf("  carried: false people %.0f%% -> %.0f%% of the time, friend seen %.0f%% (sens %d, steady %d, %d spots)\n",
+           before * 100, after * 100, seen * 100, tuned.sensitivity, tuned.steadyFilter, tuned.fieldMap.count());
+    CHECK(after < before * 0.5f && seen > 0.85f);
+  }
+  {  // Mounted with a fan in view, no friend, the picture mirrored: the map takes care of it.
+    Settings s;
+    s.mirror = true;
+    FieldCalibration cal;
+    cal.open();
+    Field empty(3, false, true, false);
+    walk(cal, empty, now, 60000, s);
+    cal.skipFriend();
+    tune(cal, now, s);
+    CHECK(cal.improved() && !cal.friendUsed() && cal.before().falseTime > 0.5f && cal.after().falseTime < 0.1f);
+    Settings tuned = s;
+    cal.apply(tuned);
+    CHECK(tuned.fieldMap.mirrored().get(FieldMap::cellAt(1500, 2300)));  // kept as the radar sees it
+    float before = shownShare(s, Field(80, false, true, false), 2000);
+    float after = shownShare(tuned, Field(80, false, true, false), 2000);
+    float seen = shownShare(tuned, Field(81, false, true, true), 2000);
+    printf("  mounted by a fan: false people %.0f%% -> %.0f%%, person seen %.0f%% (sens %d, steady %d, %d spots)\n",
+           before * 100, after * 100, seen * 100, tuned.sensitivity, tuned.steadyFilter, tuned.fieldMap.count());
+    CHECK(after < 0.1f && seen > 0.85f);
+  }
+  {  // A clean field: nothing to change.
+    Settings s;
+    FieldCalibration cal;
+    cal.open();
+    Field empty(5, false, false, false);
+    walk(cal, empty, now, 30000, s);
+    cal.skipFriend();
+    tune(cal, now, s);
+    CHECK(!cal.improved() && cal.result().sensitivity == s.sensitivity && cal.result().fieldMap.count() == 0);
+  }
+  {  // A "friend" the radar never saw: said so, and not used.
+    Settings s;
+    FieldCalibration cal;
+    cal.open();
+    Field a(6, true, false, false), b(7, true, false, false);
+    walk(cal, a, now, 60000, s);
+    walk(cal, b, now, 40000, s);
+    tune(cal, now, s);
+    CHECK(cal.friendUnseen() && !cal.friendUsed());
+  }
+  {  // Can't finish too early; the radar going away or memory running out stops it.
+    Settings s;
+    FieldCalibration cal;
+    cal.open();
+    cal.start(now);
+    CHECK(cal.busy() && !cal.recording());
+    cal.tick(now += 5000, s, true, true);
+    CHECK(cal.recording());
+    cal.tick(now += 1000, s, true, true);
+    cal.finishWalk();
+    CHECK(cal.phase() == P::EmptyWalk);
+    cal.tick(now += 100, s, false, true);
+    CHECK(cal.phase() == P::Failed && strstr(cal.message(), "radar"));
+    cal.open();
+    cal.start(now);
+    cal.tick(now += 5000, s, true, true);
+    cal.tick(now += 100, s, true, false);
+    CHECK(cal.phase() == P::Failed && strstr(cal.message(), "memory"));
+    cal.close();
+    CHECK(!cal.active() && !cal.busy());
+  }
+  {  // Someone tracked can walk through a marked spot, and isn't left behind on it.
+    Settings s;
+    s.fieldMap.set(FieldMap::cellAt(0, 2700));
+    Sim sim(s);
+    for (int i = 0; i < 30; i++) sim.step({{0, 2700}});
+    CHECK(sim.count() == 0);
+    RawReport raw[3];
+    CHECK(sim.tracker.raw(raw, 3) == 1 && raw[0].fate == RawFate::Learned);
+    Sim through(s);
+    for (int i = 0; i <= 30; i++) {
+      through.step({{-1500 + i * 100.0f, 2700}});
+      if (i > 4) CHECK(through.count() == 1);
+    }
+    Sim stuck(s);
+    for (int i = 0; i < 10; i++) stuck.step({{-1000 + i * 100.0f, 2700}});
+    CHECK(stuck.count() == 1);
+    for (int i = 0; i < 60; i++) stuck.step({{0, 2700}});
+    CHECK(stuck.count() == 0);
+  }
+  CHECK(FieldMap::cellAt(0, -100) == -1 && FieldMap::cellAt(0, 9000) == -1);
+  {  // The longest possible config.txt and flash copy fit the board's 6144 and 4000 byte limits.
+    Settings big;
+    memset(big.wifiSsid, 'S', 32), memset(big.wifiPassword, 'P', 63), memset(big.hotspotPassword, 'H', 16);
+    memset(big.webPassword, 'W', 32), memset(big.hostname, 'h', 24), memset(big.timezone, 'T', 47);
+    big.fieldMap.set(5);
+    for (Zone& z : big.zones) z = {ZoneType::Ignore, -800, 100, -100, 800};
+    static char text[8192];
+    CHECK(formatSettings(big, kFormatComments, text, sizeof(text)) < 6100);
+    CHECK(formatSettings(big, kFormatSecrets, text, sizeof(text)) < 3900);
+  }
+  Settings m;
+  CHECK(line("field_map = 12", m) == ConfigLine::Error && line("field_map = off", m) == ConfigLine::Applied);
+}
+
 int main() {
+  testFieldCalibration();
   testDistance();
   testProtocol();
   testPresence();

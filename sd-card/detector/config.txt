@@ -14,8 +14,8 @@ range = 26.2 ft
 # (20-60; the radar sees 60 each way).
 field_of_view = 60
 
-# How sure it must be before someone shows up: fast, normal or strict.
-# fast reacts quickest; strict ignores more stray reflections.
+# How sure it must be before someone shows up: fast, normal, strict or strictest.
+# fast reacts quickest; strictest ignores the most stray reflections.
 sensitivity = normal
 
 # How much people's movement is smoothed: low, medium or high.
@@ -38,6 +38,13 @@ still_targets = on
 
 # Swap left and right, if people show up on the wrong side (on / off).
 mirror = off
+
+# Only show someone new once they move smoothly, not in jumps: off, normal or strong.
+steady_filter = off
+
+# Spots where field calibration found false reports (off = none). Made by the detector:
+# Settings > Field calibration.
+field_map = off
 
 # Correct the radar's distance if it reads too far or too near: centimeters added to
 # every reading (negative = nearer), after multiplying by distance_scale (%).

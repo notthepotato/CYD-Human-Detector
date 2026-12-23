@@ -256,7 +256,9 @@ const FORM=[
  ["Detection",[
   ["range","Range","dist",100,800,"Ignore anything farther away"],
   ["field_of_view","Angle each side","num",20,60,"Ignore anything wider than this from straight ahead",5,"°"],
-  ["sensitivity","Sensitivity","sel",["fast","normal","strict"],"How sure it must be before someone shows up. Strict ignores more stray reflections."],
+  ["sensitivity","Sensitivity","sel",["fast","normal","strict","strictest"],"How sure it must be before someone shows up. Strictest ignores the most stray reflections."],
+  ["steady_filter","Steady filter","sel",["off","normal","strong"],"Only show someone new once they move smoothly, not in jumps"],
+  ["field_map","Field map","map","Spots that field calibration learned to ignore. Run it on the detector: Settings › Field calibration"],
   ["smoothing","Smoothing","sel",["low","medium","high"],"High is steadier but follows people a little behind"],
   ["hold_time","Hold time","num",0,10,"Keep showing someone this long after the radar loses them",.5," s"],
   ["ghost_filter","Hide echoes","bool","Copies of a person that show up right behind them"],
@@ -298,6 +300,7 @@ function control(f){
   const [k,label,type]=f;const v=S[k];let h="",help="";
   const row=c=>`<div class="row"><label>${esc(label)}${help?`<small>${esc(help)}</small>`:""}</label>${c}</div>`;
   if(type=="bool"){help=f[3]||"";return row(`<label class="sw"><input type="checkbox" data-k="${k}" ${v=="on"?"checked":""}><i></i></label>`)}
+  if(type=="map"){help=f[3];const n=v&&v!="off"?[...v].reduce((t,c)=>t+(parseInt(c,16).toString(2).match(/1/g)||[]).length,0):0;return row(n?`<button class="b d" data-clearmap>Forget ${n} spots</button>`:`<span class="v">None</span>`)}
   if(type=="sel"){help=f[4]||"";const names=f[5];return row(`<select data-k="${k}">${f[3].map((o,i)=>`<option value="${o}" ${o==v?"selected":""}>${esc(names?names[i]:o[0].toUpperCase()+o.slice(1))}</option>`).join("")}</select>`)}
   if(type=="dim"){help=f[3];return row(`<select data-k="${k}">${DIM.map(d=>`<option value="${d[0]}" ${d[0]==+v?"selected":""}>${d[1]}</option>`).join("")}</select>`)}
   if(type=="tz"){help=f[3];const list=S.timezones||[];const known=list.includes(v);return row(`<select data-k="${k}">${list.map(z=>`<option ${z==v?"selected":""}>${z}</option>`).join("")}${known?"":`<option selected value="${esc(v)}">${esc(v)}</option>`}</select>`)}
@@ -324,7 +327,7 @@ function bindInputs(root){
     else if(i.type=="text"||i.type=="password"){i.onchange=()=>save(k,i.value.trim())}
     else i.onchange=()=>save(k,valueOf(i))})}
 bindInputs($("#live"));
-document.addEventListener("click",async e=>{const b=e.target.closest("[data-act]");if(!b)return;
+document.addEventListener("click",async e=>{if(e.target.closest("[data-clearmap]")&&confirm("Forget the learned spots?")){await save("field_map","off");buildForm();return}const b=e.target.closest("[data-act]");if(!b)return;
   if(b.dataset.confirm&&!confirm(b.dataset.confirm))return;
   const r=await api("/api/action",{do:b.dataset.act}).catch(()=>({error:"No connection"}));
   if(!r.ok){toast(r.error||"Didn't work",1);return}

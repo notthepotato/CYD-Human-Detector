@@ -70,7 +70,7 @@ struct Scene {
 
   Scene() {
     ui.begin(&settings);
-    status.version = "2.1.0";
+    status.version = "2.2.0";
     status.built = "2026-12-23 21:05 UTC";
     status.radar.settings = &settings;
     status.radar.radarConnected = true;
@@ -281,7 +281,7 @@ int main(int argc, char** argv) {
 
     s.status.sdCard = true;
     s.status.sdUpdateFound = true;
-    snprintf(s.status.sdUpdateVersion, sizeof(s.status.sdUpdateVersion), "2.2.0");
+    snprintf(s.status.sdUpdateVersion, sizeof(s.status.sdUpdateVersion), "2.3.0");
     s.ui.openPage(ui::Ui::Page::Updates);
     s.shot("settings-updates");
 
@@ -311,6 +311,38 @@ int main(int argc, char** argv) {
     s.shot("calibrate");
   }
 
+  // ---------------------------------------------------------------- field calibration
+  {
+    Scene s;
+    static FieldCalibration cal;
+    s.ui.begin(&s.settings, &cal);
+    s.ui.openPage(ui::Ui::Page::FieldCal);
+    s.shot("field-cal-1");
+    // Walk 1: walls and metal drifting past in jumpy bursts. Walk 2: the same with a person.
+    std::mt19937 rng(4);
+    auto rnd = [&](float a, float b) { return std::uniform_real_distribution<float>(a, b)(rng); };
+    uint32_t now = 1000;
+    for (int w = 0; w < 2; w++) {
+      cal.start(now);
+      while (!cal.recording()) cal.tick(now += 100, s.settings, true, true);
+      int burst = 0;
+      float bx = 0, by = 0;
+      for (int i = 0; i < (w ? 500 : 900); i++) {
+        Detection d[3];
+        int n = 0;
+        if (w) d[n++] = {(int16_t)(1200 * sinf(i * 0.03f) + rnd(-90, 90)), (int16_t)(3000 + 1300 * sinf(i * 0.018f) + rnd(-90, 90)), 40};
+        if (!burst && rnd(0, 1) < 0.06f) burst = (int)rnd(3, 11), bx = rnd(-3000, 3000), by = rnd(1500, 6500);
+        if (burst) burst--, by -= 100, d[n++] = {(int16_t)(bx + rnd(-450, 450)), (int16_t)(by + rnd(-450, 450)), 40};
+        cal.addReport(d, n, now);
+        cal.tick(now += 100, s.settings, true, true);
+        if (!w && i == 600) s.shot("field-cal-2");
+      }
+      cal.finishWalk();
+    }
+    while (cal.phase() == FieldCalibration::Phase::Tuning) cal.tick(now, s.settings, true, true);
+    s.shot("field-cal-3");
+  }
+
   // ---------------------------------------------------------------- start-up
   {
     view::SplashLine lines[] = {
@@ -318,7 +350,7 @@ int main(int argc, char** argv) {
         {"Wi-Fi: joining Home...", view::Tone::Dim},
         {"Updated from 2.0.0", view::Tone::Good},
     };
-    view::drawSplash(gCanvas, "2.1.0", lines, 3);
+    view::drawSplash(gCanvas, "2.2.0", lines, 3);
     save("splash");
   }
   printf("done\n");

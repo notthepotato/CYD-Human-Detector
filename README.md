@@ -5,6 +5,7 @@ A standalone people detector built from two cheap parts: the **ESP32-2432S028R "
 ![Animated radar screen: three numbered dots walk in from the far edge leaving trails; the people list, the distance box and the "2 HERE" box update as they cross the 15 ft alert ring](docs/images/radar.gif)
 
 - **Real tracking, not raw dots.** The radar's reports jitter, swap places and include reflections that aren't people. The firmware tracks each person, smooths their movement, keeps their number while they move, rides out short dropouts, and hides echoes and clutter. ([How it works](#filtering-how-the-dots-stay-steady))
+- **Field calibration.** Walk your field with it for a minute or two and it tunes its own filters to hide false people there. ([How](#field-calibration))
 - **Zones.** Draw up to 4 areas on the screen or in the web app: **ignore** a fan or a window, or **alert** only for a doorway.
 - **Settings on the touch screen**, and a **web app** on your phone over its own Wi-Fi hotspot or your home network, with a live radar view.
 - **Updates without a cable:** upload a new version from the web app, or drop a `.bin` on the SD card. A bad update rolls itself back.
@@ -107,6 +108,21 @@ Either file works for either route: the full image is recognized and only its ap
 
 **Settings** has: **Detection** (range, angle, sensitivity, smoothing, hold time, echo and clutter filters), **Zones**, **Alerts & LED**, **Display** (units, brightness, dim when idle, color theme, trails, upside down, inverted colors, touch calibration), **Wi-Fi**, **Battery**, **Activity** (the last 20 visits), **Updates** and **System** (radar link health, memory, raw radar reports, save settings to the SD card, restart, reset). Use **−** / **+** (hold to repeat) and **‹** / **›**; drag a list to scroll. Changes take effect at once and are saved a moment later.
 
+## Field calibration
+
+Tunes the filters to a place, so it stops showing people who aren't there. **Settings › Field calibration**:
+
+1. **Walk 1, empty field.** With nobody else in front of the detector, carry it around the way you'll use it: every room, past the walls and metal, at your normal pace. (If it's mounted, leave it where it is.) Anyone it shows during this walk is a false person. 20 seconds at least, up to 2 minutes; longer is better.
+2. **Walk 2, with a friend.** The same, with one person walking around in front of you, near and far. This is what makes sure real people still show. You can skip it, and the filters are then tuned more gently.
+3. It replays both walks through its own tracker with 36 combinations of sensitivity, steady filter and field map, and shows what the best one does: how many false people before and after, and how much of the time your friend shows. **Keep** or **Discard**.
+
+| ![Walk 1 instructions and a Start button](docs/images/field-cal-1.png) | ![Walking: 60 s left, a progress bar and Done](docs/images/field-cal-2.png) | ![Result: false people 37 to 1, friend shows 98% of the time, Discard and Keep](docs/images/field-cal-3.png) |
+|---|---|---|
+
+*(Simulated walks.)* Nothing beeps or is logged during the walks. Do the [distance check](#distance-check) first if you need it, and calibrate again when the field or the way you hold the detector changes. To undo it: Detection, **Forget learned spots**, and set **Sensitivity** and **Steady filter** back to Normal and Off.
+
+**What it can't do:** the radar finds people by their movement, and the board can't feel its own movement. While you walk, every wall moves as far as the radar can tell, so some false people can remain, and a person standing dead still looks just like a wall. For the most trustworthy reading, stop and hold it still for a second or two.
+
 ## Distance check
 
 The radar module's own distance can be off by a foot or more, and by how much depends on the module and where it's mounted. If people read farther (or nearer) than they are:
@@ -136,12 +152,15 @@ Every report (about 10 a second) goes through these steps:
 1. **Out of bounds:** anything past the **range**, wider than the **angle**, inside an **ignore zone**, or (if **count still targets** is off) not moving at all, is dropped.
 2. **Who's who:** each report is matched to the person it most likely belongs to, given where they were heading. So when two people cross, or the radar swaps them between its slots, they keep their numbers.
 3. **Smoothing:** an alpha-beta filter steadies the position and works out speed and direction. **Smoothing** low/medium/high trades steadiness against lag.
-4. **Confirmation:** something new shows only once it's been seen in enough of its first reports (**sensitivity** fast: 2 of 3, normal: 3 of 5, strict: 5 of 7), so a one-off reflection never appears.
+4. **Confirmation:** something new shows only once it's been seen in enough of its first reports (**sensitivity** fast: 2 of 3, normal: 3 of 5, strict: 5 of 7, strictest: 9 of 12), so a one-off reflection never appears.
 5. **Hold:** when the radar loses someone, they're kept (dimmed) for the **hold time**, drifting to a stop, so a short dropout doesn't end a visit or give them a new number.
 6. **Echoes** (**hide echoes**): radar reflections often make a "copy" right behind a person, at the same angle, moving with them. New tracks like that are hidden; one that walks off on its own becomes a person after about a second.
 7. **Clutter** (**hide clutter**, off by default): something that keeps being reported in one spot but never moves more than half a meter, for longer than **clutter after**, is hidden and its spot remembered for a few minutes. Someone walking past it still shows. (A person sitting perfectly still for that long could be hidden too, which is why it's off by default: an ignore zone is the precise fix.)
 
-**Tuning:** dots flicker in and out at the edges → raise **sensitivity** or narrow the **angle**. Dots lag behind people → lower **smoothing**. Something keeps showing where nobody is → tap it, **Ignore spot**. Two people walking one behind the other show as one → turn off **hide echoes**. Turn on **Settings › System › Show raw radar reports** (or the web app's switch) to see the unfiltered reports as small crosses.
+8. **Steady filter** (off by default): something new shows only once it moves smoothly. Reflections off walls and metal tend to jump about.
+9. **Field map:** spots that [field calibration](#field-calibration) marked can't start a new person. Someone already being tracked can walk through one.
+
+**Tuning:** the quickest way is a [field calibration](#field-calibration). By hand: dots flicker in and out at the edges → raise **sensitivity** or narrow the **angle**. Dots lag behind people → lower **smoothing**. Something keeps showing where nobody is → tap it, **Ignore spot**. Two people walking one behind the other show as one → turn off **hide echoes**. Turn on **Settings › System › Show raw radar reports** (or the web app's switch) to see the unfiltered reports as small crosses.
 
 **Placement:** on something solid, about chest height, angled slightly down. It covers ±60° in front of the side with the printed antenna patterns. Thin plastic, glass and some walls don't stop it, so it can see people on the other side; metal does. Keep it still: if the radar moves, everything looks like it's moving.
 
@@ -193,7 +212,7 @@ Two equal resistors halve the voltage (a full cell's 4.2 V becomes 2.1 V, safe f
 | Only ever one dot, even with several people | The board's request for 3-person tracking didn't reach the radar: check the radar's RX wire (to IO22), then unplug and replug the board. |
 | The distance is wrong | Do the [distance check](#distance-check). |
 | People show up on the wrong side | **Swap left/right** in Detection. |
-| A dot where nobody is | Tap it, **Ignore spot**. For something that comes and goes (a fan, a curtain), draw an ignore zone over it, or turn on **Hide clutter**. |
+| A dot where nobody is | Run a [field calibration](#field-calibration). For one spot: tap it, **Ignore spot**. For something that comes and goes (a fan, a curtain), draw an ignore zone over it, or turn on **Hide clutter**. |
 | Someone standing still disappears | The radar mostly sees movement. Raise the **hold time**; check **count still targets** is on. |
 | Taps land in the wrong place | Hold **BOOT** 3 s for touch calibration. |
 | Colors look inverted | Press **BOOT** on the radar page (or Display › Invert colors). |
@@ -208,6 +227,7 @@ Two equal resistors halve the voltage (a full cell's 4.2 V becomes 2.1 V, safe f
 |---|---|
 | `src/main.cpp` | Start-up, main loop: radar → tracker → presence → beeps, LED, log; touch, BOOT, settings saving |
 | `src/tracker.cpp` | The filtering: matching, smoothing, confirmation, hold, echoes, clutter (unit-tested) |
+| `src/field_cal.cpp` | Field calibration: recording the walks, replaying them, choosing the filters (unit-tested) |
 | `src/settings.cpp` | Every setting: `config.txt` reading and writing, the web app's key/values (unit-tested) |
 | `src/ui.cpp` | Touch UI: settings pages, zone editor, calibration, dialogs (tested with simulated taps) |
 | `src/radar_view.cpp`, `src/canvas8.cpp`, `src/screen.cpp` | The radar screen, the in-memory image it's drawn into, sending changed rows to the display |
@@ -220,9 +240,9 @@ Two equal resistors halve the voltage (a full cell's 4.2 V becomes 2.1 V, safe f
 
 ```
 # logic: tracker, settings, firmware checks, calibration (any C++17 compiler)
-g++ -std=c++17 -Iinclude host_tests/host_tests.cpp src/tracking_protocol.cpp src/tracker.cpp src/settings.cpp src/detector.cpp src/firmware_image.cpp src/calibration.cpp -o host_tests/run && host_tests/run
+g++ -std=c++17 -Iinclude host_tests/host_tests.cpp src/tracking_protocol.cpp src/tracker.cpp src/settings.cpp src/detector.cpp src/firmware_image.cpp src/calibration.cpp src/field_cal.cpp -o host_tests/run && host_tests/run
 # the touch UI, driven by simulated taps (needs the Adafruit GFX fonts: build once first)
-g++ -std=c++17 -DPROGMEM= -Iinclude -Itools/host_stubs -I".pio/libdeps/cyd/Adafruit GFX Library" host_tests/ui_tests.cpp src/ui.cpp src/radar_view.cpp src/canvas8.cpp src/settings.cpp src/tracker.cpp src/detector.cpp src/calibration.cpp -o host_tests/ui_run && host_tests/ui_run
+g++ -std=c++17 -DPROGMEM= -Iinclude -Itools/host_stubs -I".pio/libdeps/cyd/Adafruit GFX Library" host_tests/ui_tests.cpp src/ui.cpp src/radar_view.cpp src/canvas8.cpp src/settings.cpp src/tracker.cpp src/detector.cpp src/calibration.cpp src/field_cal.cpp -o host_tests/ui_run && host_tests/ui_run
 ```
 
 - `tools/qemu_smoke.py`: boots the real firmware in Espressif's QEMU, feeds it RD-03D frames of a person walking in and out, and checks the arrival, departure and radar-lost handling.

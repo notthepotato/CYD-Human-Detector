@@ -44,7 +44,8 @@ def main():
     try:
         exe = os.path.join(work, "render")
         sources = ["tools/render_screens.cpp", "src/radar_view.cpp", "src/ui.cpp", "src/canvas8.cpp",
-                   "src/settings.cpp", "src/tracker.cpp", "src/detector.cpp", "src/calibration.cpp"]
+                   "src/settings.cpp", "src/tracker.cpp", "src/detector.cpp", "src/calibration.cpp",
+                   "src/field_cal.cpp"]
         compiler = shutil.which("g++") or shutil.which("clang++")
         subprocess.check_call([compiler, "-std=c++17", "-O2", "-DPROGMEM=", "-Iinclude", "-Itools/host_stubs", "-I" + gfx, "-o", exe]
                               + sources, cwd=ROOT)

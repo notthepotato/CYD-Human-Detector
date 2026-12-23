@@ -19,7 +19,7 @@ jobs:
         run: |
           g++ -std=c++17 -Wall -Wextra -Werror -fsanitize=address,undefined -Iinclude \
             host_tests/host_tests.cpp src/tracking_protocol.cpp src/tracker.cpp src/settings.cpp \
-            src/detector.cpp src/firmware_image.cpp src/calibration.cpp -o host_tests/run
+            src/detector.cpp src/firmware_image.cpp src/calibration.cpp src/field_cal.cpp -o host_tests/run
           host_tests/run
       - name: Touch UI tests
         run: |
@@ -27,7 +27,7 @@ jobs:
           unzip -q gfx.zip
           g++ -std=c++17 -Wall -Wextra -fsanitize=address,undefined -DPROGMEM= -Iinclude -Itools/host_stubs \
             -IAdafruit-GFX-Library-1.13.0 host_tests/ui_tests.cpp src/ui.cpp src/radar_view.cpp src/canvas8.cpp \
-            src/settings.cpp src/tracker.cpp src/detector.cpp src/calibration.cpp -o host_tests/ui_run
+            src/settings.cpp src/tracker.cpp src/detector.cpp src/calibration.cpp src/field_cal.cpp -o host_tests/ui_run
           host_tests/ui_run
       - name: Web app script parses, and the packed copy matches web/index.html
         run: |

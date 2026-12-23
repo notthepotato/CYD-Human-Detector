@@ -25,14 +25,16 @@ constexpr uint32_t kDoubleTapMs = 400;
 // Zones page buttons
 constexpr int kAddX = 4, kAddY = 206, kAddW = 76, kAddH = 30;
 constexpr int kTypeX = 238, kTypeY = 172, kTypeW = 78, kTypeH = 30;
+// Field calibration buttons
+constexpr int kCalY1 = 198, kCalH = 34, kCalW = 146, kCalLeftX = 8, kCalRightX = 166;
 constexpr int kDelX = 238, kDelY = 206, kDelW = 78, kDelH = 30;
 
 enum RowId : uint8_t {
   R_None,
   // menu
-  R_Detection, R_Zones, R_Alerts, R_Display, R_Wifi, R_Battery, R_Activity, R_Updates, R_System,
+  R_Detection, R_FieldCal, R_Zones, R_Alerts, R_Display, R_Wifi, R_Battery, R_Activity, R_Updates, R_System,
   // detection
-  R_Range, R_Fov, R_Sensitivity, R_Smoothing, R_Hold, R_Ghost, R_Clutter, R_ClutterSeconds, R_Still, R_Mirror, R_Distance,
+  R_Range, R_Fov, R_Sensitivity, R_Smoothing, R_Hold, R_Ghost, R_Clutter, R_ClutterSeconds, R_Still, R_Mirror, R_Distance, R_Steady, R_ClearMap,
   // distance check
   R_DistHelp, R_DistNow, R_DistReal, R_DistSave, R_DistState, R_DistClear,
   // alerts
@@ -52,7 +54,8 @@ enum RowId : uint8_t {
   R_RadarStatus, R_RadarErrors, R_Uptime, R_Memory, R_ShowRaw, R_Export, R_Restart, R_FactoryReset,
 };
 
-const char* const kSensitivityNames[] = {"Fast", "Normal", "Strict"};
+const char* const kSensitivityNames[] = {"Fast", "Normal", "Strict", "Strictest"};
+const char* const kSteadyNames[] = {"Off", "Normal", "Strong"};
 const char* const kLevelNames[] = {"Low", "Medium", "High"};
 const char* const kLedModeNames[] = {"Off", "Alert", "Status", "Solid"};
 const char* const kWifiModeNames[] = {"Off", "Hotspot", "Home"};
@@ -146,7 +149,10 @@ void crosshair(Canvas8& c, int x, int y, uint8_t color) {
 
 // ------------------------------------------------------------------ setup and navigation
 
-void Ui::begin(Settings* settings) { s_ = settings; }
+void Ui::begin(Settings* settings, FieldCalibration* fieldCal) {
+  s_ = settings;
+  cal_ = fieldCal;
+}
 
 void Ui::push(Action a) {
   for (int i = 0; i < queueLen_; i++) {
@@ -164,6 +170,8 @@ bool Ui::takeAction(Action& action) {
 }
 
 void Ui::openPage(Page page) {
+  if (cal_ && page_ == Page::FieldCal && page != Page::FieldCal) cal_->close();  // leaving cancels it
+  if (cal_ && page == Page::FieldCal) cal_->open();
   page_ = page;
   scroll_ = 0;
   rowCount_ = 0;  // until the new page is drawn, nothing to tap
@@ -223,6 +231,7 @@ const char* Ui::title() const {
     case Page::Updates: return "Updates";
     case Page::System: return "System";
     case Page::Distance: return "Distance check";
+    case Page::FieldCal: return "Field calibration";
     default: return "";
   }
 }
@@ -276,6 +285,7 @@ int Ui::buildRows(const Status& st, Row* rows) const {
   switch (page_) {
     case Page::Menu: {
       add(Kind::Link, R_Detection, "Detection");
+      add(Kind::Link, R_FieldCal, "Field calibration", s.fieldMap.count() || s.steadyFilter ? "Set" : "");
       int zones = 0;
       for (const Zone& z : s.zones) zones += z.active() ? 1 : 0;
       snprintf(v, sizeof(v), zones ? "%d" : "None", zones);
@@ -300,7 +310,7 @@ int Ui::buildRows(const Status& st, Row* rows) const {
       add(Kind::Number, R_Range, "Range", v);
       snprintf(v, sizeof(v), "%u deg", s.fovDeg);
       add(Kind::Number, R_Fov, "Angle each side", v);
-      add(Kind::Choice, R_Sensitivity, "Sensitivity", kSensitivityNames[s.sensitivity % 3]);
+      add(Kind::Choice, R_Sensitivity, "Sensitivity", kSensitivityNames[s.sensitivity % 4]);
       add(Kind::Choice, R_Smoothing, "Smoothing", kLevelNames[s.smoothing % 3]);
       snprintf(v, sizeof(v), "%.1f s", s.holdMs / 1000.0f);
       add(Kind::Number, R_Hold, "Hold time", v);
@@ -311,6 +321,11 @@ int Ui::buildRows(const Status& st, Row* rows) const {
       toggle(R_Still, "Count still targets", s.stillTargets);
       toggle(R_Mirror, "Swap left/right", s.mirror);
       add(Kind::Link, R_Distance, "Distance check", s.distanceOffsetCm || s.distanceScale != 100 ? "Corrected" : "");
+      add(Kind::Choice, R_Steady, "Steady filter", kSteadyNames[s.steadyFilter % 3]);
+      if (s.fieldMap.count()) {
+        snprintf(v, sizeof(v), "Forget %d learned spots", s.fieldMap.count());
+        add(Kind::Danger, R_ClearMap, v);
+      }
       break;
 
     case Page::Distance: {
@@ -480,6 +495,7 @@ void Ui::activate(const Row& row, int delta, uint32_t nowMs) {
   switch (row.id) {
     // menu
     case R_Detection: openPage(Page::Detection); return;
+    case R_FieldCal: openPage(Page::FieldCal); return;
     case R_Zones: openPage(Page::Zones); return;
     case R_Alerts: openPage(Page::Alerts); return;
     case R_Display: openPage(Page::Display); return;
@@ -492,7 +508,7 @@ void Ui::activate(const Row& row, int delta, uint32_t nowMs) {
     // detection
     case R_Range: s.rangeCm = stepDistance(s.rangeCm, delta, s.useFeet, 100, 800); break;
     case R_Fov: s.fovDeg = (uint8_t)clampInt(s.fovDeg + 5 * delta, 20, 60); break;
-    case R_Sensitivity: s.sensitivity = (uint8_t)cycle(s.sensitivity, delta, 3); break;
+    case R_Sensitivity: s.sensitivity = (uint8_t)cycle(s.sensitivity, delta, 4); break;
     case R_Smoothing: s.smoothing = (uint8_t)cycle(s.smoothing, delta, 3); break;
     case R_Hold: s.holdMs = (uint16_t)clampInt((s.holdMs + 250) / 500 * 500 + 500 * delta, 0, 10000); break;
     case R_Ghost: s.ghostFilter = !s.ghostFilter; break;
@@ -500,6 +516,8 @@ void Ui::activate(const Row& row, int delta, uint32_t nowMs) {
     case R_ClutterSeconds: s.clutterSeconds = (uint16_t)clampInt(s.clutterSeconds / 10 * 10 + 10 * delta, 10, 600); break;
     case R_Still: s.stillTargets = !s.stillTargets; break;
     case R_Mirror: s.mirror = !s.mirror; break;
+    case R_Steady: s.steadyFilter = (uint8_t)cycle(s.steadyFilter, delta, 3); break;
+    case R_ClearMap: s.fieldMap = FieldMap(); break;
     case R_Distance:
       distCount_ = 0;
       openPage(Page::Distance);
@@ -655,6 +673,14 @@ Ui::Part Ui::hitTest(int x, int y, int& rowIndex) const {
       return Part::Fan;
     case Page::Calibrate:
       return Part::None;
+    case Page::FieldCal: {
+      if (y < kHeaderH) return x < 64 ? Part::Back : Part::None;
+      const char *left = nullptr, *right = nullptr;
+      fieldCalButtons(left, right);
+      if (left && inside(x, y, kCalLeftX, kCalY1 - 4, kCalW, kCalH + 10)) return Part::Left;
+      if (right && inside(x, y, kCalRightX, kCalY1 - 4, kCalW, kCalH + 10)) return Part::Right;
+      return Part::None;
+    }
     case Page::WifiQr:
       return y < kHeaderH && x < 64 ? Part::Back : Part::None;
     case Page::Zones:
@@ -700,7 +726,7 @@ void Ui::touch(bool down, int x, int y, float rawX, float rawY, uint32_t nowMs) 
   if (down && down_) {  // held
     lastX_ = x;
     lastY_ = y;
-    bool listPage = page_ != Page::Radar && page_ != Page::Zones && !dialog_.open;
+    bool listPage = page_ != Page::Radar && page_ != Page::Zones && page_ != Page::FieldCal && !dialog_.open;
     if (listPage && !dragging_ && abs(y - pressY_) > 10 && pressPart_ != Part::Back && !repeated_) {
       dragging_ = true;
       pressPart_ = Part::None;
@@ -749,6 +775,10 @@ void Ui::handleTap(Part part, int row, int x, int y, uint32_t nowMs) {
       return;
     case Part::Gear:
       openSettings();
+      return;
+    case Part::Left:
+    case Part::Right:
+      fieldCalTap(part == Part::Right, nowMs);
       return;
     case Part::Dot: {
       const DotHit& d = dots_[row];
@@ -897,6 +927,7 @@ void Ui::ignoreSpot(float xMm, float yMm, uint32_t nowMs) {
 // ------------------------------------------------------------------ calibration
 
 void Ui::startCalibration(bool firstRun) {
+  if (page_ == Page::FieldCal) openPage(Page::Menu);
   calFirstRun_ = firstRun;
   if (page_ != Page::Calibrate) calReturn_ = firstRun ? Page::Radar : page_;
   dialog_.open = false;
@@ -1195,6 +1226,148 @@ void Ui::drawZonesPage(Canvas8& c, const Status& st, uint32_t nowMs) {
   }
 }
 
+// ------------------------------------------------------------------ field calibration
+
+void Ui::fieldCalButtons(const char*& left, const char*& right) const {
+  using P = FieldCalibration::Phase;
+  left = right = nullptr;
+  if (!cal_) return;
+  switch (cal_->phase()) {
+    case P::Ready: right = "Start"; break;
+    case P::EmptyWalk:
+    case P::FriendWalk: if (cal_->canFinish()) right = "Done"; break;
+    case P::FriendReady: left = "Skip"; right = "Start"; break;
+    case P::Done:
+      if (cal_->improved()) left = "Discard";
+      right = cal_->improved() ? "Keep" : "OK";
+      break;
+    case P::Failed: right = "Try again"; break;
+    default: break;
+  }
+}
+
+void Ui::fieldCalTap(bool right, uint32_t nowMs) {
+  using P = FieldCalibration::Phase;
+  switch (cal_->phase()) {
+    case P::Ready: cal_->start(nowMs); break;
+    case P::FriendReady: right ? cal_->start(nowMs) : cal_->skipFriend(); break;
+    case P::EmptyWalk:
+    case P::FriendWalk: cal_->finishWalk(); break;
+    case P::Failed: cal_->open(); break;
+    case P::Done:
+      if (right && cal_->improved()) {
+        cal_->apply(*s_);
+        changed();
+        toast("Field calibration saved", nowMs);
+      }
+      openPage(Page::Menu);
+      break;
+    default: break;
+  }
+}
+
+void Ui::drawFieldCal(Canvas8& c) {
+  using P = FieldCalibration::Phase;
+  c.clear(Bg);
+  drawHeader(c, title());
+  if (!cal_) return;
+  const FieldCalibration& f = *cal_;
+  char line[64];
+  auto head = [&](const char* s, uint8_t ink = Accent) { c.textCentered(s, 160, 62, &FreeSansBold12pt7b, ink); };
+  auto text = [&](int row, const char* s, uint8_t ink = Text) { smallCentered(c, s, 160, 78 + row * 12, ink); };
+  auto bar = [&](float share) {
+    c.rect(30, 168, 260, 14, AccentDim);
+    c.fillRect(32, 170, (int)(256 * (share > 1 ? 1 : share)), 10, Accent);
+  };
+  switch (f.phase()) {
+    case P::Ready:
+      head("Walk 1: empty field");
+      text(0, "Nobody else in front of the detector.");
+      text(2, "Carry it around the field the way you will");
+      text(3, "when you use it: every room, past the walls");
+      text(4, "and metal. Mounted somewhere? Leave it there.");
+      text(6, "Any person it shows now is a false one.", TextDim);
+      text(7, "Up to 2 minutes; longer is better.", TextDim);
+      break;
+    case P::FriendReady:
+      head("Walk 2: with a friend");
+      text(0, "Do the same again, with one friend walking");
+      text(1, "around in front of you, near and far.");
+      text(3, "This makes sure the filter hides false");
+      text(4, "people but not real ones.");
+      text(6, "Nobody around? Skip: it filters more gently.", TextDim);
+      break;
+    case P::Countdown:
+    case P::FriendCountdown:
+      head(f.phase() == P::Countdown ? "Get ready" : "Friend in view?");
+      snprintf(line, sizeof(line), "%d", f.secondsLeft());
+      c.textCentered(line, 160, 126, &FreeSansBold12pt7b, Text);
+      text(7, f.phase() == P::Countdown ? "Point it away from everyone" : "Keep them in front of you");
+      break;
+    case P::EmptyWalk:
+    case P::FriendWalk:
+      head(f.phase() == P::EmptyWalk ? "Walk around" : "Follow your friend");
+      text(1, f.phase() == P::EmptyWalk ? "Keep everyone else out of view" : "Keep them in front of you, near and far");
+      snprintf(line, sizeof(line), "%d s left", f.secondsLeft());
+      c.textCentered(line, 160, 128, &FreeSansBold9pt7b, Text);
+      snprintf(line, sizeof(line), "The radar has reported %d things", f.reportsSeen());
+      text(6, line, TextDim);
+      bar((float)f.elapsedMs() / f.walkMs());
+      break;
+    case P::Tuning:
+      head("Working it out");
+      text(1, "Replaying your walks with every filter setting");
+      snprintf(line, sizeof(line), "%d%%", f.percent());
+      c.textCentered(line, 160, 138, &FreeSansBold9pt7b, Text);
+      bar(f.percent() / 100.0f);
+      break;
+    case P::Done: {
+      auto pct = [](float v) { return (int)lroundf(v * 100); };
+      head(f.improved() ? "Better filter found" : (f.before().falsePeople ? "Nothing better found" : "Already clean"));
+      if (f.improved()) {
+        snprintf(line, sizeof(line), "False people in walk 1:  %d  ->  %d", f.before().falsePeople, f.after().falsePeople);
+      } else {
+        snprintf(line, sizeof(line), "False people in walk 1: %d", f.before().falsePeople);
+      }
+      text(0, line);
+      if (f.improved()) {
+        snprintf(line, sizeof(line), "Showing one:  %d%%  ->  %d%% of the time", pct(f.before().falseTime), pct(f.after().falseTime));
+      } else {
+        snprintf(line, sizeof(line), "Showing one: %d%% of the time", pct(f.before().falseTime));
+      }
+      text(1, line);
+      if (f.friendUsed()) {
+        snprintf(line, sizeof(line), "Your friend shows %d%% of the time", pct(f.after().seen));
+        text(3, line, f.after().seen < 0.7f ? Amber : Accent);
+      } else if (f.friendUnseen()) {
+        text(3, "The radar hardly saw your friend: walk 2 not used", Amber);
+      } else {
+        text(3, "Not checked with a friend", TextDim);
+      }
+      if (f.improved()) {
+        const Settings& r = f.result();
+        snprintf(line, sizeof(line), "Sensitivity %s, steady filter %s", kSensitivityNames[r.sensitivity % 4],
+                 kSteadyNames[r.steadyFilter % 3]);
+        text(5, line, TextDim);
+        snprintf(line, sizeof(line), "%d spots to ignore", r.fieldMap.count());
+        if (r.fieldMap.count()) text(6, line, TextDim);
+      }
+      if (f.after().falseTime > 0.15f) text(8, "Still some left: hold it steadier, or stand still", Amber);
+      break;
+    }
+    case P::Failed:
+      head("Stopped", Amber);
+      text(2, f.message());
+      break;
+    default:
+      break;
+  }
+  const char *left, *right;
+  fieldCalButtons(left, right);
+  if (left) button(c, kCalLeftX, kCalY1, kCalW, kCalH, left, pressPart_ == Part::Left, Text);
+  if (right) button(c, kCalRightX, kCalY1, kCalW, kCalH, right, pressPart_ == Part::Right, Accent);
+}
+
 void Ui::drawQr(Canvas8& c, const Status& st) {
   c.clear(Bg);
   drawHeader(c, title());
@@ -1285,6 +1458,9 @@ void Ui::draw(Canvas8& c, const Status& st, const view::Anim& anim, uint32_t now
       break;
     case Page::Calibrate:
       drawCalibration(c, nowMs);
+      break;
+    case Page::FieldCal:
+      drawFieldCal(c);
       break;
     case Page::WifiQr:
       drawQr(c, st);

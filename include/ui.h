@@ -10,6 +10,7 @@
 #include "calibration.h"
 #include "canvas8.h"
 #include "detector.h"
+#include "field_cal.h"
 #include "radar_view.h"
 #include "settings.h"
 
@@ -71,7 +72,7 @@ struct Status {
 
 class Ui {
  public:
-  void begin(Settings* settings);
+  void begin(Settings* settings, FieldCalibration* fieldCal = nullptr);
 
   // Touch, every poll (~40 times a second). x, y: screen pixels; raw: the panel's own readings
   // (for calibration).
@@ -117,6 +118,7 @@ class Ui {
     System,
     Calibrate,
     Distance,
+    FieldCal,
   };
   void openPage(Page page);
   Page page() const { return page_; }
@@ -133,7 +135,7 @@ class Ui {
     const char* text = nullptr;  // Kind::Text: the help text
   };
   static constexpr int kMaxRows = 24;
-  enum class Part : uint8_t { None, Back, Row, Minus, Plus, DialogNo, DialogYes, Gear, Dot, Add, Type, Delete, Fan };
+  enum class Part : uint8_t { None, Back, Row, Minus, Plus, DialogNo, DialogYes, Gear, Dot, Add, Type, Delete, Fan, Left, Right };
 
   struct Dialog {
     bool open = false;
@@ -161,6 +163,9 @@ class Ui {
   void drawZonesPage(Canvas8& c, const Status& st, uint32_t nowMs);
   void drawCalibration(Canvas8& c, uint32_t nowMs);
   void drawQr(Canvas8& c, const Status& st);
+  void drawFieldCal(Canvas8& c);
+  void fieldCalButtons(const char*& left, const char*& right) const;
+  void fieldCalTap(bool right, uint32_t nowMs);
   void drawDialog(Canvas8& c) const;
   void drawToast(Canvas8& c, uint32_t nowMs) const;
 
@@ -169,6 +174,7 @@ class Ui {
   void ignoreSpot(float xMm, float yMm, uint32_t nowMs);
 
   Settings* s_ = nullptr;
+  FieldCalibration* cal_ = nullptr;
   Page page_ = Page::Radar;
   int scroll_ = 0;
   int contentH_ = 0;

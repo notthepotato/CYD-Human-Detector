@@ -4,7 +4,7 @@
 //
 //   g++ -std=c++17 -DPROGMEM= -Iinclude -Itools/host_stubs -I".pio/libdeps/cyd/Adafruit GFX Library"
 //       host_tests/ui_tests.cpp src/ui.cpp src/radar_view.cpp src/canvas8.cpp src/settings.cpp
-//       src/tracker.cpp src/detector.cpp src/calibration.cpp -o host_tests/ui_run
+//       src/tracker.cpp src/detector.cpp src/calibration.cpp src/field_cal.cpp -o host_tests/ui_run
 //   host_tests/ui_run
 #include <math.h>
 #include <stdio.h>
@@ -108,9 +108,11 @@ static void testNavigation() {
   r.press(296, Rig::row(2));
   CHECK(r.s.sensitivity == 2);
   r.press(296, Rig::row(2));
+  CHECK(r.s.sensitivity == 3);
+  r.press(296, Rig::row(2));
   CHECK(r.s.sensitivity == 0);
   r.press(186, Rig::row(2));
-  CHECK(r.s.sensitivity == 2);
+  CHECK(r.s.sensitivity == 3);
 
   // A toggle further down: scroll by dragging, which mustn't tap anything.
   bool ghost = r.s.ghostFilter;
@@ -286,7 +288,46 @@ static void testDistanceCheck() {
   CHECK(r.ui.page() == ui::Ui::Page::Detection);
 }
 
+static void testFieldCalPage() {
+  using P = FieldCalibration::Phase;
+  Rig r;
+  FieldCalibration cal;
+  r.ui.begin(&r.s, &cal);
+  r.ui.openPage(ui::Ui::Page::Menu);
+  r.press(150, Rig::row(1));
+  CHECK(r.ui.page() == ui::Ui::Page::FieldCal && cal.phase() == P::Ready);
+  auto walk = [&](int reports) {
+    r.press(240, 214);  // Start
+    while (!cal.recording()) cal.tick(r.now += 100, r.s, true, true);
+    for (int i = 0; i < reports; i++) {  // something fidgeting in one place
+      Detection d = {(int16_t)(1000 + (i * 37) % 200), (int16_t)(2700 + (i * 53) % 200), 30};
+      cal.addReport(&d, 1, r.now);
+      cal.tick(r.now += 100, r.s, true, true);
+      if (i == 50) {
+        r.press(240, 214);  // "Done" isn't there yet
+        CHECK(cal.recording());
+      }
+    }
+    r.press(240, 214);  // Done
+  };
+  walk(300);
+  CHECK(cal.phase() == P::FriendReady);
+  r.press(80, 214);  // Skip
+  while (cal.phase() == P::Tuning) cal.tick(r.now, r.s, true, true);
+  CHECK(cal.phase() == P::Done && cal.improved() && r.s.fieldMap.count() == 0);
+  r.press(240, 214);  // Keep
+  CHECK(r.got(ui::Action::SettingsChanged) && r.s.fieldMap.count() > 0);
+  CHECK(r.ui.page() == ui::Ui::Page::Menu && !cal.active());
+  // Back during a walk cancels it.
+  r.press(150, Rig::row(1));
+  r.press(240, 214);
+  CHECK(cal.busy());
+  r.press(20, 16);
+  CHECK(!cal.active() && r.ui.page() == ui::Ui::Page::Menu);
+}
+
 int main() {
+  testFieldCalPage();
   testDistanceCheck();
   testNavigation();
   testDialogs();

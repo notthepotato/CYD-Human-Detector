@@ -20,6 +20,20 @@ struct Zone {
 };
 constexpr int kMaxZones = 4;
 
+// Spots, as seen from the radar, where field calibration found false reports: a grid of 16 rings
+// (0.5 m each) by 12 slices (10 degrees each). Nobody can first appear there; someone who's
+// already being tracked can walk through.
+struct FieldMap {
+  static constexpr int kRings = 16, kSlices = 12, kCells = kRings * kSlices;
+  uint32_t bits[kCells / 32] = {};
+
+  static int cellAt(float xMm, float yMm);  // -1 outside
+  bool get(int cell) const { return cell >= 0 && (bits[cell / 32] >> (cell % 32)) & 1; }
+  void set(int cell) { bits[cell / 32] |= 1u << (cell % 32); }
+  int count() const;
+  FieldMap mirrored() const;  // left and right swapped
+};
+
 enum class WifiMode : uint8_t { Off, Hotspot, Home };
 enum class LedMode : uint8_t { Off, Alert, Status, Solid };
 
@@ -34,7 +48,7 @@ struct Settings {
   // Detection
   uint16_t rangeCm = 800;       // ignore anything farther (100..800)
   uint8_t fovDeg = 60;          // ignore anything wider than this, each side of center (20..60)
-  uint8_t sensitivity = 1;      // 0 fast, 1 normal, 2 strict: how many reports before someone shows
+  uint8_t sensitivity = 1;      // 0 fast, 1 normal, 2 strict, 3 strictest: how many reports before someone shows
   uint8_t smoothing = 1;        // 0 low, 1 medium, 2 high
   uint16_t holdMs = 1500;       // keep a person after the radar loses them (0..10000)
   bool ghostFilter = true;      // hide echoes right behind a person
@@ -43,6 +57,8 @@ struct Settings {
   bool stillTargets = true;     // count reports with a speed of 0
   bool mirror = false;          // swap left and right (depends on how the radar is mounted)
 
+  uint8_t steadyFilter = 0;     // 0 off, 1 normal, 2 strong: new people must move smoothly to show
+  FieldMap fieldMap;            // from field calibration, as the radar sees it (before mirror)
   int16_t distanceOffsetCm = 0;    // correction for the radar's own distance error (-300..300)
   uint8_t distanceScale = 100;     // ... in % (60..140): real = reported x scale + offset
 

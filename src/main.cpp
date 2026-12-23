@@ -19,6 +19,7 @@
 
 #include "calibration.h"
 #include "detector.h"
+#include "field_cal.h"
 #include "firmware_image.h"
 #include "net.h"
 #include "ota.h"
@@ -45,6 +46,7 @@ char gText[6144];  // config text: formatting, reading config.txt (main loop onl
 
 ui::Ui gUi;
 PersonTracker gTracker;
+FieldCalibration gFieldCal;
 TrackerConfig gTrackerCfg;
 PresenceTracker gPresence;
 VisitHistory gHistory;
@@ -261,6 +263,7 @@ void handleRadar(uint32_t now) {
       n++;
     }
     gTracker.update(d, n, now, gTrackerCfg);
+    gFieldCal.addReport(d, n, now);
     updateReported(reported, now);
     gNewReport = true;
   }
@@ -271,6 +274,7 @@ void handleRadar(uint32_t now) {
   gHere = 0;
   int zone = -1;
   for (int i = 0; i < gPeopleCount; i++) {
+    if (gFieldCal.busy()) break;  // nobody counts while it's being calibrated: no alerts, no log
     if (!view::counts(gPeople[i], gSettings)) continue;
     gHere++;
     if (!gNearestCm || gPeople[i].distanceCm() < gNearestCm) {
@@ -771,7 +775,7 @@ void setup() {
   touch::begin();
   touch::setCalibration(gCal, gSettings.rotation);
   net::begin(gSettings);
-  gUi.begin(&gSettings);
+  gUi.begin(&gSettings, &gFieldCal);
   Serial.printf("Ready. Alert %u cm, clear after %u s, Wi-Fi %s\n", gSettings.alertCm, gSettings.clearSeconds,
                 gSettings.wifiMode == WifiMode::Off ? "off" : (gSettings.wifiMode == WifiMode::Home ? "home" : "hotspot"));
 
@@ -795,6 +799,7 @@ void loop() {
   uint32_t now = millis();
   radar::poll(now);
   handleRadar(now);
+  if (gFieldCal.active()) gFieldCal.tick(now, gSettings, radar::connected(now), ESP.getFreeHeap() > 36000);
   handleTouch(now);
   handleBootButton(now);
   handleUiActions(now);

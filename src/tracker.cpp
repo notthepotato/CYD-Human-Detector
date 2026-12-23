@@ -16,6 +16,7 @@ constexpr float kStillTravelMm = 500.0f;     // never moved further than this fr
 constexpr float kMovedAwayMm = 700.0f;       // clutter that travels this far is a person after all
 constexpr uint32_t kSpotForgetMs = 5 * 60 * 1000;
 constexpr uint32_t kMinHoldMs = 250;         // even with hold_time 0, survive one missed report
+constexpr uint32_t kOnMapMs = 5000;          // someone only seen on marked spots for this long is dropped
 constexpr int kGhostClearHits = 10;          // ~1 s away from everyone: a ghost becomes a person
 
 float hypot2(float x, float y) { return sqrtf(x * x + y * y); }
@@ -29,6 +30,7 @@ TrackerConfig trackerConfigFrom(const Settings& s) {
   switch (s.sensitivity) {
     case 0: c.confirmHits = 2; c.confirmWindow = 3; break;   // fast
     case 2: c.confirmHits = 5; c.confirmWindow = 7; break;   // strict
+    case 3: c.confirmHits = 9; c.confirmWindow = 12; break;  // strictest
     default: c.confirmHits = 3; c.confirmWindow = 5; break;  // normal
   }
   switch (s.smoothing) {
@@ -42,6 +44,8 @@ TrackerConfig trackerConfigFrom(const Settings& s) {
   c.clutterMs = s.clutterSeconds * 1000UL;
   c.stillTargets = s.stillTargets;
   memcpy(c.zones, s.zones, sizeof(c.zones));
+  c.maxJitterMm = s.steadyFilter == 0 ? 0.0f : (s.steadyFilter == 1 ? 400.0f : 250.0f);
+  c.map = s.mirror ? s.fieldMap.mirrored() : s.fieldMap;
   return c;
 }
 
@@ -129,7 +133,7 @@ void PersonTracker::startTrack(const Detection& d, uint32_t nowMs, const Tracker
   slot->state = State::Tentative;
   slot->x = slot->bornX = d.xMm;
   slot->y = slot->bornY = d.yMm;
-  slot->lastUpdateMs = slot->lastHitMs = slot->bornMs = nowMs;
+  slot->lastUpdateMs = slot->lastHitMs = slot->bornMs = slot->offMapMs = nowMs;
   slot->frames = 1;
   slot->hits = 1;
   if (cfg.ghostFilter && inShadow(slot->x, slot->y, slot)) slot->shadowHits = 1;
@@ -156,6 +160,7 @@ void PersonTracker::promote(Slot& s, uint32_t nowMs, const TrackerConfig& cfg) {
   s.id = nextId_;
   nextId_ = nextId_ >= 99 ? 1 : nextId_ + 1;
   s.confirmedMs = nowMs;
+  confirmedTotal_++;
 }
 
 void PersonTracker::update(const Detection* dets, int count, uint32_t nowMs, const TrackerConfig& cfg) {
@@ -164,6 +169,8 @@ void PersonTracker::update(const Detection* dets, int count, uint32_t nowMs, con
 
   // 1. Which reports count.
   Detection use[kMaxRaw];
+  int useRaw[kMaxRaw];     // index in raw_
+  bool marked[kMaxRaw];    // on a spot the field calibration marked
   int nUse = 0;
   rawCount_ = 0;
   for (int i = 0; i < count && i < kMaxRaw; i++) {
@@ -183,6 +190,8 @@ void PersonTracker::update(const Detection* dets, int count, uint32_t nowMs, con
       r.fate = RawFate::IgnoreZone;
     } else {
       r.fate = RawFate::Used;
+      useRaw[nUse] = i;
+      marked[nUse] = cfg.map.get(FieldMap::cellAt(d.xMm, d.yMm));
       use[nUse++] = d;
     }
   }
@@ -213,7 +222,9 @@ void PersonTracker::update(const Detection* dets, int count, uint32_t nowMs, con
       }
       float dist = hypot2(use[d].xMm - s.x, use[d].yMm - s.y);
       // Prefer known people slightly over new or hidden tracks when it's close.
-      cost[d][a] = dist > gate ? -1.0f : dist * (s.state == State::Confirmed ? 1.0f : 1.2f);
+      // A report on a marked spot can only belong to someone already known.
+      bool allowed = !marked[d] || s.state == State::Confirmed;
+      cost[d][a] = dist > gate || !allowed ? -1.0f : dist * (s.state == State::Confirmed ? 1.0f : 1.2f);
     }
   }
   int bestAssign[kMaxRaw] = {-1, -1, -1};
@@ -255,6 +266,9 @@ void PersonTracker::update(const Detection* dets, int count, uint32_t nowMs, con
     if (dt < 0.03f) dt = 0.03f;
     if (dt > 1.0f) dt = 1.0f;
     float rx = use[d].xMm - s.x, ry = use[d].yMm - s.y;
+    float off = hypot2(rx, ry);
+    s.jitterMm = s.hits < 2 ? off : s.jitterMm + 0.3f * (off - s.jitterMm);
+    if (!marked[d]) s.offMapMs = nowMs;
     s.x += cfg.alpha * rx;
     s.y += cfg.alpha * ry;
     s.vx += cfg.beta * rx / dt;
@@ -283,7 +297,12 @@ void PersonTracker::update(const Detection* dets, int count, uint32_t nowMs, con
 
   // 5. Reports nobody matched start new tracks.
   for (int d = 0; d < nUse; d++) {
-    if (bestAssign[d] < 0) startTrack(use[d], nowMs, cfg);
+    if (bestAssign[d] >= 0) continue;
+    if (marked[d]) {
+      raw_[useRaw[d]].fate = RawFate::Learned;
+    } else {
+      startTrack(use[d], nowMs, cfg);
+    }
   }
 
   // 6. Promote, demote, forget.
@@ -295,13 +314,13 @@ void PersonTracker::update(const Detection* dets, int count, uint32_t nowMs, con
       case State::Tentative:
         if (s.misses >= 2 || (s.frames >= cfg.confirmWindow && s.hits < cfg.confirmHits)) {
           s = Slot();
-        } else if (s.hits >= cfg.confirmHits) {
+        } else if (s.hits >= cfg.confirmHits && (cfg.maxJitterMm <= 0 || s.jitterMm <= cfg.maxJitterMm)) {
           promote(s, nowMs, cfg);
         }
         break;
       case State::Confirmed:
-        if (nowMs - s.lastHitMs > hold) {
-          s = Slot();
+        if (nowMs - s.lastHitMs > hold || (s.misses == 0 && nowMs - s.offMapMs > kOnMapMs)) {
+          s = Slot();  // gone, or stuck to a marked spot they walked past
         } else if (cfg.clutterFilter && s.travelMm < kStillTravelMm && nowMs - s.bornMs > cfg.clutterMs) {
           s.state = State::Clutter;
           addSpot(s.x, s.y, nowMs);

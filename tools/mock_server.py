@@ -22,7 +22,7 @@ START = time.time()
 SETTINGS = {
     "units": "ft", "range": "26.2 ft", "field_of_view": "60", "sensitivity": "normal", "smoothing": "medium",
     "hold_time": "1.5", "ghost_filter": "on", "clutter_filter": "off", "clutter_seconds": "60",
-    "still_targets": "on", "mirror": "off", "distance_offset": "0", "distance_scale": "100", "alert_distance": "15 ft", "clear_seconds": "3", "beeps": "2",
+    "still_targets": "on", "mirror": "off", "steady_filter": "off", "field_map": "0" * 40 + "00060006", "distance_offset": "0", "distance_scale": "100", "alert_distance": "15 ft", "clear_seconds": "3", "beeps": "2",
     "beep_hz": "2600", "volume": "high", "led": "alert", "led_color": "red", "led_brightness": "100",
     "led_invert": "off", "log": "on", "brightness": "100", "dim_after": "0", "dim_brightness": "10",
     "theme": "green", "trails": "on", "rotation": "1", "invert_colors": "off", "wifi": "hotspot",
@@ -58,7 +58,7 @@ def status():
             WIFI.update(state="connected", ip="192.168.1.57")
             w = dict(WIFI)
     return {
-        "version": "2.1.0", "built": "2026-12-23 21:05 UTC", "board": "ESP32-2432S028R",
+        "version": "2.2.0", "built": "2026-12-23 21:05 UTC", "board": "ESP32-2432S028R",
         "uptime": int(time.time() - START) + 3600, "heap": 142, "time": time.strftime("%Y-%m-%d %H:%M:%S"),
         "radar": {"ok": True, "rate": 10.0, "frames": 12345, "bad": 0, "drops": 0},
         "wifi": {"mode": SETTINGS["wifi"], "state": w["state"], "ssid": SETTINGS["wifi_ssid"], "ip": w["ip"],

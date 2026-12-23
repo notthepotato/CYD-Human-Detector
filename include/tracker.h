@@ -13,7 +13,9 @@
 //      so one-off reflections never appear
 //   5. keeps a person for a while (hold time) after the radar loses them, moving them along
 //   6. hides "ghosts": echoes that appear right behind a person and move with them
-//   7. optionally hides clutter: something that keeps being reported in one spot but never moves
+//   7. optionally shows a new track only once it moves smoothly (steady filter), and never starts
+//      one on a spot the field calibration marked (field map)
+//   8. optionally hides clutter: something that keeps being reported in one spot but never moves
 //      around (a fan, a curtain)
 //
 // Plain C++ (no Arduino headers), unit-tested on a computer (host_tests/).
@@ -40,11 +42,13 @@ struct TrackerConfig {
   uint32_t clutterMs = 60000;
   bool stillTargets = true;
   Zone zones[kMaxZones];
+  float maxJitterMm = 0;      // a new track must be steadier than this to show (0 = off)
+  FieldMap map;               // mirrored like the reports
 };
 TrackerConfig trackerConfigFrom(const Settings& settings);
 
 // What happened to each raw report (for the web app's "show raw reports" view).
-enum class RawFate : uint8_t { Used, OutOfRange, IgnoreZone, Still, Clutter };
+enum class RawFate : uint8_t { Used, OutOfRange, IgnoreZone, Still, Clutter, Learned };
 struct RawReport {
   Detection d;
   RawFate fate = RawFate::Used;
@@ -85,6 +89,9 @@ class PersonTracker {
   // The latest report's raw targets and what happened to them.
   int raw(RawReport* out, int max) const;
 
+  // How many people have been shown so far.
+  uint32_t confirmedTotal() const { return confirmedTotal_; }
+
   // How many tracks are being followed but not shown (new, ghosts, clutter). For diagnostics.
   int hiddenCount() const;
 
@@ -102,6 +109,8 @@ class PersonTracker {
     uint16_t hits = 0;
     uint16_t misses = 0;       // in a row
     uint16_t shadowHits = 0;   // hits while right behind a confirmed person
+    float jitterMm = 0;        // how far off reports are from where it was heading
+    uint32_t offMapMs = 0;     // last report that wasn't on a marked spot
     uint16_t clearRun = 0;     // ghost: hits in a row away from everyone
     float bornX = 0, bornY = 0, travelMm = 0;  // furthest it's been from where it was born
   };
@@ -124,6 +133,7 @@ class PersonTracker {
   RawReport raw_[kMaxRaw];
   int rawCount_ = 0;
   uint8_t nextId_ = 1;
+  uint32_t confirmedTotal_ = 0;
   uint32_t lastMs_ = 0;
   TrackerConfig cfg_;
 };

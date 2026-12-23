@@ -141,7 +141,8 @@ void formatString(const char* s, char* out, size_t outLen) {
   out[o] = '\0';
 }
 
-const char* const kSensitivity[] = {"fast", "normal", "strict"};
+const char* const kSensitivity[] = {"fast", "normal", "strict", "strictest"};
+const char* const kSteady[] = {"off", "normal", "strong"};
 const char* const kLevels[] = {"low", "medium", "high"};
 const char* const kLedModes[] = {"off", "alert", "status", "solid"};
 const char* const kWifiModes[] = {"off", "hotspot", "home"};
@@ -180,8 +181,8 @@ const KeyInfo kKeys[] = {
     {"range", "\n# Ignore anything farther than this (the radar sees about 26 ft / 8 m).\n", false},
     {"field_of_view", "\n# Ignore anything farther to the side than this many degrees from straight ahead\n"
                       "# (20-60; the radar sees 60 each way).\n", false},
-    {"sensitivity", "\n# How sure it must be before someone shows up: fast, normal or strict.\n"
-                    "# fast reacts quickest; strict ignores more stray reflections.\n", false},
+    {"sensitivity", "\n# How sure it must be before someone shows up: fast, normal, strict or strictest.\n"
+                    "# fast reacts quickest; strictest ignores the most stray reflections.\n", false},
     {"smoothing", "\n# How much people's movement is smoothed: low, medium or high.\n", false},
     {"hold_time", "\n# Seconds to keep showing someone after the radar loses them (0-10).\n", false},
     {"ghost_filter", "\n# Hide echoes: copies of a person that show up right behind them (on / off).\n"
@@ -191,6 +192,9 @@ const KeyInfo kKeys[] = {
     {"clutter_seconds", nullptr, false},
     {"still_targets", "\n# Count reports of things that aren't moving at all (on / off).\n", false},
     {"mirror", "\n# Swap left and right, if people show up on the wrong side (on / off).\n", false},
+    {"steady_filter", "\n# Only show someone new once they move smoothly, not in jumps: off, normal or strong.\n", false},
+    {"field_map", "\n# Spots where field calibration found false reports (off = none). Made by the detector:\n"
+                  "# Settings > Field calibration.\n", false},
     {"distance_offset", "\n# Correct the radar's distance if it reads too far or too near: centimeters added to\n"
                         "# every reading (negative = nearer), after multiplying by distance_scale (%).\n"
                         "# Easiest to set on the screen: Settings > Detection > Distance check.\n", false},
@@ -290,6 +294,20 @@ bool printable(const char* s) {
   return true;
 }
 
+bool parseFieldMap(const char* value, FieldMap& map) {
+  FieldMap m;
+  if (!equalsNoCase(value, "off")) {
+    if (strlen(value) != 48) return false;
+    for (int i = 0; i < 48; i++) {
+      char c = (char)tolower((unsigned char)value[i]);
+      if (!isxdigit((unsigned char)c)) return false;
+      m.bits[i / 8] = m.bits[i / 8] << 4 | (uint32_t)(c <= '9' ? c - '0' : c - 'a' + 10);
+    }
+  }
+  map = m;
+  return true;
+}
+
 ConfigLine parseZone(const char* value, Zone& zone, char* why, size_t whyLen) {
   char buf[96];
   copyText(buf, sizeof(buf), value);
@@ -375,6 +393,30 @@ uint32_t ledColorRgb(int index) { return kLedRgb[(unsigned)index % kLedColors]; 
 const char* ledColorName(int index) { return kLedNames[(unsigned)index % kLedColors]; }
 const char* themeName(int index) { return kThemeNames[(unsigned)index % kThemes]; }
 
+int FieldMap::cellAt(float x, float y) {
+  int ring = (int)(sqrtf(x * x + y * y) / 500.0f);
+  if (ring >= kRings || y < 0) return -1;
+  int slice = (int)floorf((atan2f(x, y) * 57.29578f + 60.0f) / 10.0f);
+  slice = slice < 0 ? 0 : (slice >= kSlices ? kSlices - 1 : slice);
+  return ring * kSlices + slice;
+}
+
+int FieldMap::count() const {
+  int n = 0;
+  for (uint32_t b : bits) {
+    for (; b; b &= b - 1) n++;
+  }
+  return n;
+}
+
+FieldMap FieldMap::mirrored() const {
+  FieldMap m;
+  for (int c = 0; c < kCells; c++) {
+    if (get(c)) m.set(c / kSlices * kSlices + kSlices - 1 - c % kSlices);
+  }
+  return m;
+}
+
 bool Settings::hasAlertZones() const {
   for (const Zone& z : zones) {
     if (z.type == ZoneType::Alert) return true;
@@ -427,7 +469,7 @@ ConfigLine applySetting(const char* key, const char* value, Settings& s, char* w
     if (!parseLong(value, 20, 60, n)) return fail(why, whyLen, "field_of_view: 20 to 60 degrees");
     s.fovDeg = (uint8_t)n;
   } else if (equalsNoCase(key, "sensitivity")) {
-    if ((choice = pick(value, kSensitivity, 3)) < 0) return fail(why, whyLen, "sensitivity: fast, normal or strict");
+    if ((choice = pick(value, kSensitivity, 4)) < 0) return fail(why, whyLen, "sensitivity: fast, normal, strict or strictest");
     s.sensitivity = (uint8_t)choice;
   } else if (equalsNoCase(key, "smoothing")) {
     if ((choice = pick(value, kLevels, 3)) < 0) return fail(why, whyLen, "smoothing: low, medium or high");
@@ -450,6 +492,11 @@ ConfigLine applySetting(const char* key, const char* value, Settings& s, char* w
   } else if (equalsNoCase(key, "mirror")) {
     if (!parseOnOff(value, on)) return fail(why, whyLen, "mirror: on or off");
     s.mirror = on;
+  } else if (equalsNoCase(key, "steady_filter")) {
+    if ((choice = pick(value, kSteady, 3)) < 0) return fail(why, whyLen, "steady_filter: off, normal or strong");
+    s.steadyFilter = (uint8_t)choice;
+  } else if (equalsNoCase(key, "field_map")) {
+    if (!parseFieldMap(value, s.fieldMap)) return fail(why, whyLen, "field_map: off, or 48 hex digits");
   } else if (equalsNoCase(key, "distance_offset")) {
     if (!parseLong(value, -300, 300, n)) return fail(why, whyLen, "distance_offset: -300 to 300 (cm)");
     s.distanceOffsetCm = (int16_t)n;
@@ -593,7 +640,7 @@ bool formatSetting(const char* key, const Settings& s, char* out, size_t outLen)
   } else if (!strcmp(key, "field_of_view")) {
     snprintf(out, outLen, "%u", s.fovDeg);
   } else if (!strcmp(key, "sensitivity")) {
-    copyText(out, outLen, kSensitivity[s.sensitivity % 3]);
+    copyText(out, outLen, kSensitivity[s.sensitivity % 4]);
   } else if (!strcmp(key, "smoothing")) {
     copyText(out, outLen, kLevels[s.smoothing % 3]);
   } else if (!strcmp(key, "hold_time")) {
@@ -608,6 +655,14 @@ bool formatSetting(const char* key, const Settings& s, char* out, size_t outLen)
     onOff(s.stillTargets);
   } else if (!strcmp(key, "mirror")) {
     onOff(s.mirror);
+  } else if (!strcmp(key, "steady_filter")) {
+    copyText(out, outLen, kSteady[s.steadyFilter % 3]);
+  } else if (!strcmp(key, "field_map")) {
+    if (s.fieldMap.count() == 0 || outLen < 49) {
+      copyText(out, outLen, "off");
+    } else {
+      for (int i = 0; i < 6; i++) snprintf(out + i * 8, outLen - i * 8, "%08lx", (unsigned long)s.fieldMap.bits[i]);
+    }
   } else if (!strcmp(key, "distance_offset")) {
     snprintf(out, outLen, "%d", s.distanceOffsetCm);
   } else if (!strcmp(key, "distance_scale")) {
