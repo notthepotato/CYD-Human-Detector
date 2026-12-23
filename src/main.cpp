@@ -156,6 +156,7 @@ void showMessage(const char* title, const char* line1, const char* line2 = nullp
 
 [[noreturn]] void restartNow(const char* why) {
   if (gSavePending) saveSettings();
+  ota::confirmRunning();  // restarted on purpose: not a sign that a new firmware doesn't work
   showMessage(why, "Restarting...");
   Serial.printf("%s: restarting\n", why);
   delay(800);
@@ -194,6 +195,7 @@ void installFromSd() {
   bool ok = read && fs.finish();
   if (ok) {
     storage::markInstalled(gSdUpdate.path);
+    gPrefs.putBool("rbshown", false);
     restartNow("Update installed");
   }
   if (!fs.failed()) fs.abort();
@@ -311,6 +313,7 @@ void handleRadar(uint32_t now) {
 
 // ------------------------------------------------------------------ input
 
+uint32_t gSlowestLoopMs = 0;  // since the last "status"
 uint32_t gLastTouchPollMs = 0;
 
 void handleTouch(uint32_t now) {
@@ -319,7 +322,10 @@ void handleTouch(uint32_t now) {
   touch::Reading r = touch::read();
   if (r.down) gLastActivityMs = now;
   int percent;
-  if (net::updating(percent)) return;
+  if (net::updating(percent)) {
+    gUi.releaseTouch();
+    return;
+  }
   if (gSwallowTouch) {  // the touch that woke the screen does nothing else
     if (!r.down) gSwallowTouch = false;
     return;
@@ -420,7 +426,7 @@ void handleUiActions(uint32_t now) {
 }
 
 // Over USB (Serial Monitor, 115200 baud): "brightness = 40" and any other config.txt line changes
-// a setting, "show" lists them, "restart" restarts.
+// a setting, "show" lists them, "status" says how it's doing, "restart" restarts.
 void handleSerial() {
   static char text[160];
   static size_t len = 0;
@@ -436,6 +442,18 @@ void handleSerial() {
       formatSettings(gSettings, 0, gText, sizeof(gText));
       Serial.print(gText);
       Serial.println("(end)");
+    } else if (!strcmp(text, "status")) {
+      static const char* kCard[] = {"none", "OK", "error"};
+      uint32_t now = millis();
+      Serial.printf("Version %s, running %lu s, free memory %lu (lowest %lu, biggest piece %lu)\n", FW_VERSION,
+                    (unsigned long)(now / 1000), (unsigned long)ESP.getFreeHeap(), (unsigned long)ESP.getMinFreeHeap(),
+                    (unsigned long)ESP.getMaxAllocHeap());
+      Serial.printf("Radar %s, %.1f reports/s, %lu so far, %lu bad, lost %lu times. SD card %s. Slowest turn %lu ms\n",
+                    radar::connected(now) ? "OK" : "not connected", radar::reportsPerSecond(),
+                    (unsigned long)radar::frameCount(), (unsigned long)radar::badFrames(),
+                    (unsigned long)radar::dropCount(), kCard[(int)storage::status()], (unsigned long)gSlowestLoopMs);
+      Serial.println("(end)");
+      gSlowestLoopMs = 0;
     } else if (!strcmp(text, "restart")) {
       restartNow("Restart");
     } else {
@@ -724,10 +742,11 @@ void setup() {
 
   storage::Status sd = storage::begin();
   int configErrors = 0;
-  bool configLoaded = false;
+  bool configLoaded = false, configTooBig = false;
   if (sd == storage::Status::Ready) {
     size_t len = 0;
-    if (storage::readConfig(gText, sizeof(gText), len)) {
+    bool tooBig;
+    if (storage::readConfig(gText, sizeof(gText), len, tooBig)) {
       uint32_t hash = textHash(gText, len);
       if (!gPrefs.isKey("cfghash") || hash != gPrefs.getUInt("cfghash", 0)) {
         configErrors = applyConfigText(gText, gSettings, &line, why, sizeof(why));
@@ -744,6 +763,7 @@ void setup() {
       }
     } else {
       changed = true;  // no config.txt yet: write one
+      configTooBig = tooBig;
     }
     gSdUpdate = storage::findUpdate();
   }
@@ -775,6 +795,8 @@ void setup() {
   if (configErrors) {
     snprintf(configLine, sizeof(configLine), "config.txt line %d: %s", line, why);
     lines[n++] = {configLine, view::Tone::Warning};
+  } else if (configTooBig) {
+    lines[n++] = {"config.txt is too big: not used", view::Tone::Warning};
   } else if (configLoaded) {
     lines[n++] = {"Settings loaded from config.txt", view::Tone::Good};
   }
@@ -785,6 +807,7 @@ void setup() {
     snprintf(updateLine, sizeof(updateLine), "Update to %s didn't start: kept this one", rolledBack);
     lines[n++] = {updateLine, view::Tone::Warning};
     gPrefs.putBool("rbshown", true);
+    gPrefs.putString("fwver", FW_VERSION);  // or the next start would say "Updated from" the one that failed
   } else if (lastVersion != FW_VERSION) {
     if (lastVersion.length()) {
       snprintf(updateLine, sizeof(updateLine), "Updated from %s", lastVersion.c_str());
@@ -837,6 +860,7 @@ void loop() {
   if (gFieldCal.active()) gFieldCal.tick(now, gSettings, radar::connected(now), ESP.getFreeHeap() > 36000);
   handleTouch(now);
   handleBootButton(now);
+  if (gUi.leaveIfForgotten(now)) gLastActivityMs = now;  // on for a moment longer, then it dims
   handleUiActions(now);
   handleNetMessages(now);
   handleSerial();
@@ -852,7 +876,11 @@ void loop() {
     ota::confirmRunning();
     gConfirmed = true;
   }
-  if (net::restartDue()) restartNow("Update installed");
+  if (net::restartDue()) {
+    gPrefs.putBool("rbshown", false);  // if this one doesn't start either, say so
+    restartNow("Update installed");
+  }
   render(now);
+  gSlowestLoopMs = max(gSlowestLoopMs, (uint32_t)(millis() - now));
   delay(2);
 }

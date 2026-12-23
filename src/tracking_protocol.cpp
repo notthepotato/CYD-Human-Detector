@@ -65,6 +65,10 @@ bool TrackingParser::feed(uint8_t byte, TrackingReading& out) {
   len_ = 0;
   if (buf_[kFrameLen - 2] != kFooter[0] || buf_[kFrameLen - 1] != kFooter[1]) {
     badFrames_++;
+    // Bytes went missing, so the next report may already have started in here: look for it.
+    uint8_t rest[kFrameLen - 1];
+    memcpy(rest, buf_ + 1, sizeof(rest));
+    for (uint8_t b : rest) feed(b, out);  // one byte short of a whole report: never completes one
     return false;
   }
   for (int i = 0; i < kMaxTracks; i++) out.tracks[i] = decodeTrack(buf_ + 4 + i * 8);

@@ -4,3 +4,4 @@ host_tests/run
 host_tests/ui_run
 __pycache__/
 *.pyc
+host_tests/storage_run

@@ -49,7 +49,58 @@ struct Lock {
 
 // ------------------------------------------------------------------ network task state
 
-WebServer gServer(80);
+#ifndef WEB_PORT
+#define WEB_PORT 80  // tools/device_sim uses another
+#endif
+
+// Arduino's web server looks at one connection at a time and waits up to 5 s for it to say something.
+// Browsers open spare connections and leave them idle, which froze everything else meanwhile. Here
+// idle connections wait on the side, and the server only gets one that has sent its request.
+class Server : public WebServer {
+ public:
+  using WebServer::WebServer;
+  uint32_t lastRequestMs = 0;
+  void poll(uint32_t now) {
+    for (;;) {
+      NetworkClient c = _server.accept();
+      if (!c) break;
+      Waiting* slot = &waiting_[0];
+      for (Waiting& w : waiting_) {
+        if (!w.used) {
+          slot = &w;
+          break;
+        }
+        if ((int32_t)(w.sinceMs - slot->sinceMs) < 0) slot = &w;  // full: the one idle longest goes
+      }
+      slot->client = c;
+      slot->used = true;
+      slot->sinceMs = now;
+    }
+    for (Waiting& w : waiting_) {
+      if (!w.used) continue;
+      if (w.client.available() > 0) {
+        _currentClient = w.client;
+        _currentStatus = HC_WAIT_READ;
+        _statusChange = millis();
+        w = Waiting();
+        lastRequestMs = now;
+        handleClient();  // reads the request, answers it and lets go of the connection
+      } else if (!w.client.connected() || now - w.sinceMs > kIdleMs) {
+        w = Waiting();
+      }
+    }
+  }
+
+ private:
+  static constexpr uint32_t kIdleMs = 10000;
+  struct Waiting {
+    bool used = false;
+    uint32_t sinceMs = 0;
+    NetworkClient client;
+  };
+  Waiting waiting_[5];
+};
+Server gServer(WEB_PORT);
 DNSServer gDns;
 Config gActive;          // what the radio is set up for now
 bool gServerStarted = false;
@@ -69,6 +120,7 @@ constexpr uint32_t kConnectTimeoutMs = 20000;
 constexpr uint32_t kKeepApAfterJoinMs = 120000;
 constexpr uint32_t kRetryMs = 60000;
 constexpr uint32_t kLostToFallbackMs = 60000;
+constexpr uint32_t kPhoneIdleMs = 5 * 60000;  // on the hotspot, but not using the web app
 
 uint32_t gScanMs = 0;      // when the last scan finished
 bool gScanning = false;
@@ -77,11 +129,11 @@ bool gScanning = false;
 struct Listener {
   bool used = false;
   NetworkClient client;
-  char pending[400];
+  char pending[640];
   int pendingLen = 0;
   uint32_t lastOkMs = 0;
 };
-Listener gListeners[3];
+Listener gListeners[4];
 uint32_t gLastPushMs = 0;
 
 // Firmware upload
@@ -195,7 +247,48 @@ void stopAp() {
 
 void startServerOnce();
 
-void applyConfig(const Config& c, bool keepAp) {
+// (Re)joins the home network. A phone on the hotspot stays connected, so it sees how it went.
+void joinHome() {
+  if (gApOn) {
+    WiFi.mode(WIFI_AP_STA);
+    gApUntilMs = millis() + kKeepApAfterJoinMs;
+  } else {
+    WiFi.mode(WIFI_STA);
+  }
+  WiFi.setAutoReconnect(true);
+  WiFi.disconnect(false);
+  WiFi.begin(gActive.ssid, gActive.password[0] ? gActive.password : nullptr);
+  gLastRetryMs = millis();
+  gLostMs = 0;
+  setState(State::Connecting);
+  gStateMs = millis();  // also when it was already connecting: a fresh 20 s
+}
+
+// The home network can't be reached: hotspot on, so there's always a way in.
+void fallBack() {
+  // Left to itself the radio keeps looking for the home network, and drags the hotspot from channel
+  // to channel with it, which throws phones off. tickWifi() retries now and then instead.
+  WiFi.setAutoReconnect(false);
+  WiFi.disconnect(false);
+  gLastRetryMs = millis();
+  startAp();
+  setState(State::Failed);
+}
+
+void homeJoined() {
+  gLostMs = 0;
+  WiFi.setAutoReconnect(true);
+  setState(State::Connected);
+  Serial.printf("Joined \"%s\": http://%s or http://%s.local\n", gActive.ssid, WiFi.localIP().toString().c_str(),
+                gActive.hostname);
+  startMdns();
+  if (!gTimeStarted) {
+    configTzTime(gActive.timezone, "pool.ntp.org", "time.google.com", "time.cloudflare.com");
+    gTimeStarted = true;
+  }
+}
+
+void applyConfig(const Config& c) {
   const Config old = gActive;
   gActive = c;
   if (c.timezone[0]) {
@@ -247,26 +340,21 @@ void applyConfig(const Config& c, bool keepAp) {
       if (gMdnsOn) MDNS.end();
       gMdnsOn = false;
       WiFi.setHostname(c.hostname);
-      if (keepAp && gApOn) {
-        // Joining from the hotspot's web page: keep the hotspot so the phone sees how it went.
-        WiFi.mode(WIFI_AP_STA);
-        gApUntilMs = millis() + kKeepApAfterJoinMs;
-      } else {
-        stopAp();
-        WiFi.mode(WIFI_STA);
-      }
-      WiFi.setAutoReconnect(true);
-      WiFi.disconnect(false);
-      WiFi.begin(c.ssid, c.password[0] ? c.password : nullptr);
-      gLastRetryMs = millis();
-      gLostMs = 0;
+      if (gApOn && WiFi.softAPgetStationNum() == 0) stopAp();  // nobody on it to keep it for
       startServerOnce();
-      setState(State::Connecting);
+      joinHome();
       return;
   }
 }
 
-bool gJoinFromPortal = false;
+// Someone is using the web app over the hotspot (rather than a phone that just joined it by itself).
+bool hotspotInUse(uint32_t now) {
+  if (WiFi.softAPgetStationNum() == 0) return false;
+  for (const Listener& l : gListeners) {
+    if (l.used) return true;
+  }
+  return now - gServer.lastRequestMs < kPhoneIdleMs;
+}
 
 void tickWifi(uint32_t now) {
   if (gActive.mode != WifiMode::Home) return;
@@ -274,27 +362,16 @@ void tickWifi(uint32_t now) {
   switch (gState) {
     case State::Connecting:
       if (linked) {
-        setState(State::Connected);
-        Serial.printf("Joined \"%s\": http://%s or http://%s.local\n", gActive.ssid, WiFi.localIP().toString().c_str(),
-                      gActive.hostname);
-        startMdns();
-        if (!gTimeStarted) {
-          configTzTime(gActive.timezone, "pool.ntp.org", "time.google.com", "time.cloudflare.com");
-          gTimeStarted = true;
-        }
+        homeJoined();
       } else if (now - gStateMs > kConnectTimeoutMs) {
         Serial.printf("Can't join \"%s\": hotspot \"%s\" on instead\n", gActive.ssid, gApName);
-        startAp();
-        setState(State::Failed);
+        fallBack();
       }
       break;
     case State::Connected:
       if (!linked) {
         if (!gLostMs) gLostMs = now;
-        if (now - gLostMs > kLostToFallbackMs) {
-          startAp();
-          setState(State::Failed);
-        }
+        if (now - gLostMs > kLostToFallbackMs) fallBack();
       } else {
         gLostMs = 0;
         if (gApOn && (int32_t)(now - gApUntilMs) > 0 && WiFi.softAPgetStationNum() == 0) {
@@ -305,16 +382,10 @@ void tickWifi(uint32_t now) {
       break;
     case State::Failed:
       if (linked) {
-        gLostMs = 0;
         gApUntilMs = now + kKeepApAfterJoinMs;  // the phone on the hotspot can see it worked
-        setState(State::Connected);
-        startMdns();
-        if (!gTimeStarted) {
-          configTzTime(gActive.timezone, "pool.ntp.org", "time.google.com", "time.cloudflare.com");
-          gTimeStarted = true;
-        }
-      } else if (now - gLastRetryMs > kRetryMs && WiFi.softAPgetStationNum() == 0) {
-        // Retrying makes the hotspot hop channels, so only while no phone is on it.
+        homeJoined();
+      } else if (now - gLastRetryMs > kRetryMs && !hotspotInUse(now)) {
+        // Retrying makes the hotspot hop channels, which can throw a phone off it.
         gLastRetryMs = now;
         WiFi.disconnect(false);
         WiFi.begin(gActive.ssid, gActive.password[0] ? gActive.password : nullptr);
@@ -351,6 +422,17 @@ bool authorized() {
   if (!gActive.webPassword[0]) return true;
   if (gServer.authenticate("admin", gActive.webPassword)) return true;
   gServer.requestAuthentication(BASIC_AUTH, "Human Detector", "Password needed (user name: admin)");
+  return false;
+}
+
+void sendJson(int code, const String& body);
+
+// For requests that change something. The web app sends X-Detector with them; a browser won't let any
+// other web site do that, so a page you happen to visit can't change settings behind your back.
+bool allowed() {
+  if (!authorized()) return false;
+  if (gServer.hasHeader("X-Detector")) return true;
+  sendJson(403, "{\"ok\":false,\"error\":\"Reload this page and try again\"}");
   return false;
 }
 
@@ -526,7 +608,7 @@ void handleSettingsGet() {
 }
 
 void handleSettingsPost() {
-  if (!authorized()) return;
+  if (!allowed()) return;
   Settings check = snapshot().settings;
   String o = "{";
   Json j(o);
@@ -578,10 +660,13 @@ void handleLog() {
   gServer.sendHeader("Content-Disposition", "attachment; filename=log.csv");
   gServer.setContentLength(size);
   gServer.send(200, "text/csv", "");
-  static uint8_t buf[1024];
+  static uint8_t buf[4096];
   for (uint32_t off = 0; off < size;) {
     int n = storage::readLog(off, buf, size - off < sizeof(buf) ? size - off : sizeof(buf));
-    if (n <= 0) break;
+    if (n <= 0 || !gServer.client().connected()) {
+      gServer.client().stop();  // card pulled out or browser gone: don't leave it waiting for the rest
+      break;
+    }
     gServer.sendContent((const char*)buf, n);
     off += n;
   }
@@ -653,7 +738,7 @@ void handleWifiGet() {
 }
 
 void handleWifiPost() {
-  if (!authorized()) return;
+  if (!allowed()) return;
   String ssid = gServer.arg("ssid"), password = gServer.arg("password");
   Settings check = snapshot().settings;
   char why[80] = "";
@@ -669,7 +754,8 @@ void handleWifiPost() {
     sendJson(400, o);
     return;
   }
-  gJoinFromPortal = gApOn;
+  bool same = gActive.mode == WifiMode::Home && ssid == gActive.ssid && password == gActive.password;
+  if (same && gState != State::Connected) joinHome();  // no setting changes: just try again
   post(Command::Set, "wifi_ssid", ssid.c_str());
   post(Command::Set, "wifi_password", password.c_str());
   post(Command::Set, "wifi", "home");
@@ -677,7 +763,7 @@ void handleWifiPost() {
 }
 
 void handleAction() {
-  if (!authorized()) return;
+  if (!allowed()) return;
   String what = gServer.arg("do");
   if (what == "restart") {
     post(Command::Restart);
@@ -702,7 +788,8 @@ void handleUpload() {
     case UPLOAD_FILE_START: {
       gUploadOk = false;
       gUploadMessage[0] = '\0';
-      gUploadRejected = !!gActive.webPassword[0] && !gServer.authenticate("admin", gActive.webPassword);
+      gUploadRejected = !gServer.hasHeader("X-Detector") ||
+                        (gActive.webPassword[0] && !gServer.authenticate("admin", gActive.webPassword));
       if (gUploadRejected) return;
       delete gStream;
       gStream = new FirmwareStream(gSink);
@@ -734,10 +821,7 @@ void handleUpload() {
 }
 
 void handleUploadDone() {
-  if (gUploadRejected) {
-    gServer.requestAuthentication(BASIC_AUTH, "Human Detector", "Password needed (user name: admin)");
-    return;
-  }
+  if (!allowed()) return;
   gUpdating = false;
   String o = "{";
   Json j(o);
@@ -846,8 +930,8 @@ void pushLive(uint32_t now) {
 
 void startServerOnce() {
   if (gServerStarted) return;
-  static const char* kHeaders[] = {"Authorization"};
-  gServer.collectHeaders(kHeaders, 1);
+  static const char* kHeaders[] = {"Authorization", "X-Detector"};
+  gServer.collectHeaders(kHeaders, 2);
   gServer.on("/", HTTP_GET, handleRoot);
   gServer.on("/api/status", HTTP_GET, handleStatus);
   gServer.on("/api/settings", HTTP_GET, handleSettingsGet);
@@ -874,18 +958,15 @@ void task(void*) {
     uint32_t now = millis();
     Config next;
     bool dirty = false;
-    bool portal = false;
     {
       Lock l;
       if (gConfigDirty) {
         next = gConfig;
         gConfigDirty = false;
         dirty = true;
-        portal = gJoinFromPortal;
-        if (next.mode == WifiMode::Home) gJoinFromPortal = false;  // used once it takes effect
       }
     }
-    if (dirty) applyConfig(next, portal);
+    if (dirty) applyConfig(next);
     tickWifi(now);
     if (gScanning && WiFi.scanComplete() >= 0) {
       gScanning = false;
@@ -898,7 +979,7 @@ void task(void*) {
     }
     if (gActive.mode != WifiMode::Off) {
       if (gDnsOn) gDns.processNextRequest();
-      gServer.handleClient();
+      gServer.poll(now);
       pushLive(now);
       vTaskDelay(pdMS_TO_TICKS(2));
     } else {

@@ -4,12 +4,14 @@
     pip install playwright && playwright install chromium
     python3 tools/web_test.py                 # run the checks
     python3 tools/web_test.py --screenshots   # and save docs/images/web-*.png
+    python3 tools/web_test.py --device        # against the firmware's own web server (tools/device_sim)
 
 Goes through what a phone user does: watches the live view, changes settings, draws a zone,
 joins a home network, checks and uploads a firmware file. Fails on any script error.
 """
 import json
 import os
+import signal
 import subprocess
 import sys
 import time
@@ -21,10 +23,19 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 PORT = 8099
 BASE = "http://localhost:%d" % PORT
 SHOTS = "--screenshots" in sys.argv
+DEVICE = "--device" in sys.argv
 
 
 def settings():
     return json.load(urllib.request.urlopen(BASE + "/api/settings"))
+
+
+def wait_setting(key, ok, seconds=3):
+    """The board applies a change a moment after it says it got it."""
+    end = time.time() + seconds
+    while not ok(settings()[key]):
+        assert time.time() < end, "%s is still %s" % (key, settings()[key])
+        time.sleep(0.1)
 
 
 def shot(page, name, height=760):
@@ -48,7 +59,11 @@ def find_firmware():
 
 
 def main():
-    server = subprocess.Popen([sys.executable, os.path.join(ROOT, "tools", "mock_server.py"), str(PORT), "--quiet"])
+    if DEVICE:  # the firmware's own web server code, running on this computer
+        subprocess.check_call([sys.executable, os.path.join(ROOT, "tools", "device_sim", "build.py"), str(PORT), "/tmp/device_sim"])
+        server = subprocess.Popen(["/tmp/device_sim"], stdin=subprocess.PIPE, stderr=open("/tmp/device_sim.log", "w"))
+    else:
+        server = subprocess.Popen([sys.executable, os.path.join(ROOT, "tools", "mock_server.py"), str(PORT), "--quiet"])
     time.sleep(1)
     problems = []
     try:
@@ -75,14 +90,12 @@ def main():
             shot(page, "settings")
             page.select_option("select[data-k=sensitivity]", "strict")
             page.wait_for_selector("#toast.on", timeout=3000)
-            assert settings()["sensitivity"] == "strict"
+            wait_setting("sensitivity", lambda v: v == "strict")
             page.eval_on_selector("input[data-k=alert_distance]",
                                   "e=>{e.value=12;e.dispatchEvent(new Event('input'));e.dispatchEvent(new Event('change'))}")
-            time.sleep(0.5)
-            assert settings()["alert_distance"] == "12 ft", settings()["alert_distance"]
+            wait_setting("alert_distance", lambda v: v == "12 ft")
             page.click("input[data-k=clutter_filter] + i")
-            time.sleep(0.5)
-            assert settings()["clutter_filter"] == "on", "tapping a switch didn't change it"
+            wait_setting("clutter_filter", lambda v: v == "on")  # tapping a switch
 
             page.select_option("select[data-k=filter]", "max")
             page.wait_for_function("document.querySelector('select[data-k=sensitivity]').value=='strictest'", timeout=4000)
@@ -105,8 +118,7 @@ def main():
             assert "Zone 2" in page.text_content("#zlist"), page.text_content("#zlist")
             page.select_option("select[data-zt='1']", "alert")
             page.click("#zsave")
-            time.sleep(0.6)
-            assert settings()["zone2"].startswith("alert,"), settings()["zone2"]
+            wait_setting("zone2", lambda v: v.startswith("alert,"))
             time.sleep(2)
             shot(page, "zones")
 
@@ -123,6 +135,14 @@ def main():
             page.wait_for_selector("#joinMsg .ok", timeout=15000)
             shot(page, "wifi", 900)
 
+            # The detector goes silent without closing its connections (out of range, power pulled).
+            page.click("nav button[data-s=live]")
+            server.send_signal(signal.SIGSTOP)
+            page.wait_for_function("document.querySelector('#pill').textContent=='NO LINK'", timeout=8000)
+            assert page.evaluate("Object.keys(dots).length") == 0, "people still shown without a connection"
+            server.send_signal(signal.SIGCONT)
+            page.wait_for_function("['PERSON','2 HERE','CLEAR'].includes(document.querySelector('#pill').textContent)", timeout=15000)
+
             page.click("nav button[data-s=update]")
             time.sleep(0.4)
             bad = os.path.join(ROOT, "web", "index.html")
@@ -132,11 +152,14 @@ def main():
             page.set_input_files("#file", find_firmware())
             page.wait_for_function("document.querySelector('#fileInfo').textContent.includes('Version')", timeout=3000)
             assert page.is_enabled("#upGo")
+            page.evaluate("window.oldPage = true")
             page.click("#upGo")
             page.wait_for_function("document.querySelector('#fileInfo').textContent.includes('Installed')",
                                    timeout=10000)
             page.wait_for_function("document.querySelector('#banner').textContent.includes('Back up')", timeout=15000)
             shot(page, "update", 560)
+            page.wait_for_function("!window.oldPage", timeout=8000)  # the page reloads: the new version may have a new one
+            page.wait_for_function("document.querySelector('#sub').textContent.includes('v2.')", timeout=8000)
 
             page.click("nav button[data-s=log]")
             time.sleep(0.4)

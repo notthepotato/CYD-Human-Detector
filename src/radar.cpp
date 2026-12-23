@@ -13,7 +13,7 @@ TrackingReading gLatest;
 uint32_t gLastFrameMs = 0;
 uint32_t gFrames = 0;
 int gMultiTargetSends = 0;      // "track 3 people" still to send
-bool gMultiTargetDone = false;  // only once per power-up, so a radar that restarts can't loop
+bool gMultiTargetDone = false;
 uint32_t gNextMultiTargetMs = 0;
 
 bool gWasConnected = false;
@@ -24,6 +24,7 @@ uint32_t gStatsFrames = 0;
 float gRate = 0;
 
 constexpr uint32_t kLinkTimeoutMs = 3000;
+constexpr uint32_t kSteadyLinkMs = 60000;
 
 void pump() {
   while (gPort.available()) {
@@ -49,6 +50,9 @@ void watchLink(uint32_t nowMs) {
                     gDrops ? "it was lost" : "power-on");
     } else {
       gDrops++;
+      // It may have lost power and forgotten to track 3 people, so tell it again when it's back.
+      // Only after a steady minute: if the command itself made a radar restart, this can't loop.
+      if (nowMs - gLinkChangeMs >= kSteadyLinkMs) gMultiTargetDone = false;
       Serial.printf("Radar LOST (%lu times now): no reports for %.1f s. Reports so far %lu, bad frames %lu\n",
                     (unsigned long)gDrops, (nowMs - gLastFrameMs) / 1000.0, (unsigned long)gFrames,
                     (unsigned long)badFrames());

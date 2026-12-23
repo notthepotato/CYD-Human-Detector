@@ -29,6 +29,11 @@ jobs:
             -IAdafruit-GFX-Library-1.13.0 host_tests/ui_tests.cpp src/ui.cpp src/radar_view.cpp src/canvas8.cpp \
             src/settings.cpp src/tracker.cpp src/detector.cpp src/calibration.cpp src/field_cal.cpp -o host_tests/ui_run
           host_tests/ui_run
+      - name: SD card tests
+        run: |
+          g++ -std=c++17 -Wall -Wextra -fsanitize=address,undefined -Iinclude -Itools/host_stubs/sd \
+            host_tests/storage_tests.cpp src/storage.cpp src/firmware_image.cpp src/detector.cpp -o host_tests/storage_run
+          host_tests/storage_run
       - name: Web app script parses, and the packed copy matches web/index.html
         run: |
           python3 - <<'EOF'
@@ -60,6 +65,12 @@ jobs:
           cp .pio/build/cyd/firmware.factory.bin dist/cyd-human-detector-full.bin
           cp .pio/build/cyd/firmware.bin dist/cyd-human-detector-update.bin
           ls -l dist
+      - name: Wi-Fi and web server tests (the firmware's own code, on this computer)
+        run: python3 tools/device_test.py
+      - name: Web app in a browser, against the firmware's own web server
+        run: |
+          pip install -q playwright
+          python3 tools/web_test.py --device
       - uses: actions/upload-artifact@v4
         with:
           name: cyd-human-detector-firmware

@@ -70,7 +70,7 @@ struct Scene {
 
   Scene() {
     ui.begin(&settings);
-    status.version = "2.3.0";
+    status.version = "2.4.0";
     status.built = "2026-12-23 21:05 UTC";
     status.radar.settings = &settings;
     status.radar.radarConnected = true;
@@ -354,7 +354,7 @@ int main(int argc, char** argv) {
         {"Wi-Fi: joining Home...", view::Tone::Dim},
         {"Updated from 2.0.0", view::Tone::Good},
     };
-    view::drawSplash(gCanvas, "2.3.0", lines, 3);
+    view::drawSplash(gCanvas, "2.4.0", lines, 3);
     save("splash");
   }
   printf("done\n");

@@ -107,7 +107,7 @@ Either file works for either route: the full image is recognized and only its ap
 
 ### Settings on the screen
 
-**Settings** has: **Detection** (range, angle, smoothing, hold time, distance check), **Filtering** ([levels](#filter-levels) and the individual filters), **Field calibration**, **Zones**, **Alerts & LED**, **Display** (units, brightness, dim when idle, color theme, trails, upside down, inverted colors, touch calibration), **Wi-Fi**, **Battery**, **Activity** (the last 20 visits), **Updates** and **System** (radar link health, memory, raw radar reports, save settings to the SD card, restart, reset). Use **−** / **+** (hold to repeat) and **‹** / **›**; drag a list to scroll. Changes take effect at once.
+**Settings** has: **Detection** (range, angle, smoothing, hold time, distance check), **Filtering** ([levels](#filter-levels) and the individual filters), **Field calibration**, **Zones**, **Alerts & LED**, **Display** (units, brightness, dim when idle, color theme, trails, upside down, inverted colors, touch calibration), **Wi-Fi**, **Battery**, **Activity** (the last 20 visits), **Updates** and **System** (radar link health, memory, raw radar reports, save settings to the SD card, restart, reset). Use **−** / **+** (hold to repeat) and **‹** / **›**; drag a list to scroll. Changes take effect at once. A page left open goes back to the radar after 3 minutes, so the screen can dim.
 
 **Everything is remembered.** Settings, zones, Wi-Fi, calibrations: all saved in the board's own flash about half a second after the last change, no SD card needed. They survive restarts, power cuts and firmware updates over Wi-Fi, SD card or PlatformIO. The one thing that erases them is flashing the **full** `.bin` over USB, because it covers the whole flash; with an SD card in, the settings come back from `config.txt` (except passwords and touch calibration). The visit count and the Activity list start over at each power-on; `log.csv` keeps the full history.
 
@@ -189,9 +189,9 @@ Wi-Fi is **off** until you turn it on. **Settings › Wi-Fi › Wi-Fi**:
 
 - **Hotspot:** the detector makes its own network, `HumanDetector-XXXX`, with a password made up on first start. **Join from your phone** shows a QR code: point the phone's camera at it to join. The web app usually opens by itself as a "sign in to network" page; if not, open **http://192.168.4.1**.
 - **Home:** joins your home network. To set it up: turn on the hotspot, join it from your phone, then in the web app's **Wi-Fi** tab tap **Find networks**, pick yours and enter the password. The page shows when it's connected and its new address; the hotspot stays on two more minutes so you see that, then turns off. After that: **http://humandetector.local** (or the IP address on the detector's screen) from anything on your network.
-  If it can't reach your network (wrong password, router off), it turns the hotspot back on, so you can always get in, and keeps trying.
+  If it can't reach your network (wrong password, router off), it turns the hotspot back on, so you can always get in, and keeps trying once a minute while nobody is using the web app over the hotspot.
 
-The web app: **Live** (the radar, people, nearest distance, visits), **Settings** (everything on the screen and a few extras: the name on the network, time zone, a web app password), **Zones**, **Wi-Fi**, **Update** and **Log** (recent visits, download `log.csv` and your settings, restart, reset). It works with no internet, from any phone or computer browser.
+The web app: **Live** (the radar, people, nearest distance, visits; it says **NO LINK** when it can't hear the detector, and reconnects by itself), **Settings** (everything on the screen and a few extras: the name on the network, time zone, a web app password), **Zones**, **Wi-Fi**, **Update** and **Log** (recent visits, download `log.csv` and your settings, restart, reset). It works with no internet, from any phone or computer browser.
 
 On home Wi-Fi the detector sets its clock from the internet, so the log and the visit list show real times (set your time zone in the web app's Settings › Network; Pacific by default).
 
@@ -202,7 +202,7 @@ On home Wi-Fi the detector sets its clock from the internet, so the log and the 
 Optional (FAT32). The board uses a `detector` folder:
 
 - **`config.txt`:** every setting, each explained. It always matches the detector: changes made on the screen or in the web app are written back to it. To change something on a computer: edit it, put the card back, restart the board; on start-up it notices the file changed and loads it. A line with a mistake is reported on the start-up screen (with its line number and what's wrong) and the file is left as you wrote it. Passwords are never written to it, but you can add `wifi_password = …`, `hotspot_password = …` or `web_password = …` lines to set them; they're removed once saved. [`sd-card/detector/config.txt`](sd-card/detector/config.txt) is a copy with the defaults.
-- **`log.csv`:** a row per arrival and departure: `time` (when the clock is set), `uptime_s`, `event`, `people`, `distance_cm`, `closest_cm`, `duration_s` and the alert `zone`. Opens in Excel. At 4 MB it becomes `log-old.csv`. (A log from version 1.x, with different columns, is renamed `log-old.csv` the first time.)
+- **`log.csv`:** a row per arrival and departure: `time` (when the clock is set), `uptime_s`, `event`, `people`, `distance_cm`, `closest_cm`, `duration_s` and the alert `zone`. Opens in Excel. At 4 MB it becomes `log-old.csv`. If the card is taken out while it's running and put back, logging picks up again by itself within a minute or so. (A log from version 1.x, with different columns, is renamed `log-old.csv` the first time.)
 - **Firmware updates:** a `.bin` in the top folder or `detector/` (see [Installing](#after-that-over-wi-fi-or-the-sd-card)).
 
 ## Battery gauge
@@ -253,6 +253,7 @@ Two equal resistors halve the voltage (a full cell's 4.2 V becomes 2.1 V, safe f
 | `src/net.cpp` | Wi-Fi, hotspot and sign-in page, the web server and its API, live view, firmware upload |
 | `src/firmware_image.cpp`, `src/ota.cpp`, `src/firmware_tag.cpp` | Checking and installing firmware files; the tag every build carries; rollback |
 | `src/storage.cpp`, `src/touch.cpp`, `src/outputs.cpp`, `src/radar.cpp` | SD card, touch panel, LED/speaker/battery, radar serial link |
+| `tools/device_sim/` | Runs the firmware's own `src/net.cpp` and web server on a computer, with a pretend radio, for the tests below |
 | `web/index.html` | The web app (packed into `include/web_page.h` at build time by `tools/embed_web.py`) |
 
 **Tests**, all run by GitHub Actions on every push:
@@ -262,11 +263,16 @@ Two equal resistors halve the voltage (a full cell's 4.2 V becomes 2.1 V, safe f
 g++ -std=c++17 -Iinclude host_tests/host_tests.cpp src/tracking_protocol.cpp src/tracker.cpp src/settings.cpp src/detector.cpp src/firmware_image.cpp src/calibration.cpp src/field_cal.cpp -o host_tests/run && host_tests/run
 # the touch UI, driven by simulated taps (needs the Adafruit GFX fonts: build once first)
 g++ -std=c++17 -DPROGMEM= -Iinclude -Itools/host_stubs -I".pio/libdeps/cyd/Adafruit GFX Library" host_tests/ui_tests.cpp src/ui.cpp src/radar_view.cpp src/canvas8.cpp src/settings.cpp src/tracker.cpp src/detector.cpp src/calibration.cpp src/field_cal.cpp -o host_tests/ui_run && host_tests/ui_run
+# the SD card code, with a pretend card that gets pulled out or loses power at every step
+g++ -std=c++17 -Iinclude -Itools/host_stubs/sd host_tests/storage_tests.cpp src/storage.cpp src/firmware_image.cpp src/detector.cpp -o host_tests/storage_run && host_tests/storage_run
+# the Wi-Fi and web server code (needs a build first, for the Arduino libraries)
+python3 tools/device_test.py
 ```
 
-- **USB console** (Serial Monitor, 115200 baud): type any `config.txt` line, such as `filter = max`, to change a setting; `show` lists them, `restart` restarts.
+- **USB console** (Serial Monitor, 115200 baud): type any `config.txt` line, such as `filter = max`, to change a setting; `show` lists them, `status` says how it's doing (memory, radar link, SD card), `restart` restarts.
 - `tools/qemu_smoke.py`: boots the real firmware in Espressif's QEMU, feeds it RD-03D frames of a person walking in and out, and checks the arrival, departure and radar-lost handling, then changes settings, cuts the power and checks they're all still there.
-- `tools/mock_server.py`: a fake detector for working on the web app (`python3 tools/mock_server.py`, then http://localhost:8080). `tools/web_test.py` drives it in a browser.
+- `tools/mock_server.py`: a fake detector for working on the web app (`python3 tools/mock_server.py`, then http://localhost:8080). `tools/web_test.py` drives it in a browser; with `--device`, against the firmware's own web server.
+- `tools/qemu_soak.py`: runs the firmware for as long as you like with three restless people, a bad radar cable and settings that keep changing, and watches its memory.
 - `tools/render_screens.py`: renders `docs/images/` from the firmware's drawing code.
 
 **Releasing:** bump `FW_VERSION` in `include/firmware_image.h`, copy the two new `.bin` files into `prebuilt/`, push, then push a tag `v<version>` (or create a release with that tag on GitHub): GitHub Actions builds both `.bin` files and attaches them to the release.

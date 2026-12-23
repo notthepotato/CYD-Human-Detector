@@ -77,6 +77,7 @@ class Ui {
   // Touch, every poll (~40 times a second). x, y: screen pixels; raw: the panel's own readings
   // (for calibration).
   void touch(bool down, int x, int y, float rawX, float rawY, uint32_t nowMs);
+  void releaseTouch();  // forget a touch in progress, as if it never happened
   void draw(Canvas8& c, const Status& status, const view::Anim& anim, uint32_t nowMs);
 
   // The next thing for the main loop to do (false: nothing).
@@ -87,6 +88,9 @@ class Ui {
   void showRadar();
   void openSettings();
   void back();  // like the header's back arrow (or closes a question)
+  // Left on a settings page or with a question open: back to the radar after a few minutes without
+  // a touch, so the screen can dim again. True if it just did.
+  bool leaveIfForgotten(uint32_t nowMs);
   void startCalibration(bool firstRun);
   bool calibrating() const { return page_ == Page::Calibrate; }
   void cancelCalibration();

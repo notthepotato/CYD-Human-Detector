@@ -158,8 +158,9 @@ const FT=30.48;
 // ---------------------------------------------------------------- helpers
 function toast(t,bad){const e=$("#toast");e.textContent=t;e.className="toast on"+(bad?" bad":"");clearTimeout(e._t);e._t=setTimeout(()=>e.className="toast",2200)}
 async function api(path,form){
-  const opt=form?{method:"POST",body:new URLSearchParams(form)}:{};
-  const r=await fetch(path,opt);let j={};try{j=await r.json()}catch(e){}
+  const opt=form?{method:"POST",headers:{"X-Detector":"1"},body:new URLSearchParams(form)}:{};
+  const stop=new AbortController(),timer=setTimeout(()=>stop.abort(),8000);opt.signal=stop.signal;  // it may have restarted or gone out of reach
+  let r,j={};try{r=await fetch(path,opt);try{j=await r.json()}catch(e){}}finally{clearTimeout(timer)}
   if(!r.ok&&!j.errors&&!j.error)j.error="The detector said "+r.status;
   j.httpOk=r.ok;return j}
 function distCm(v){const m=/^([\d.]+)\s*(ft|m|cm)/.exec(v||"");if(!m)return 0;const n=+m[1];return Math.round(m[2]=="ft"?n*FT:m[2]=="m"?n*100:n)}
@@ -248,8 +249,15 @@ function frame(){
     ctx.fillStyle=COL.text;ctx.font="bold 8px sans-serif";ctx.fillText(id,p[0]+8,p[1]-7);ctx.globalAlpha=1}
 }
 requestAnimationFrame(frame);
-let es=null;
-function connectLive(){try{es&&es.close();es=new EventSource("/events");es.onmessage=e=>{try{onLive(JSON.parse(e.data))}catch(x){}};es.onerror=()=>{$("#sub").textContent="Reconnecting…"};es.onopen=()=>refreshStatus()}catch(e){}}
+// If the detector restarts or drops off the network, the browser may never notice that the live view's
+// connection is dead. So when it goes quiet, say so, take the people off the screen and connect again.
+let es=null,esAt=0;
+setInterval(()=>{const t=performance.now();if(document.hidden||t-Math.max(live?live.at:0,esAt)<4000)return;
+  for(const id in dots)delete dots[id];if(live)live.r=live.k=[];
+  const pill=$("#pill");pill.textContent="NO LINK";pill.className="pill off";
+  $("#sNear").textContent=$("#sPeople").textContent=$("#sHere").textContent="–";$("#sub").textContent="Reconnecting…";
+  connectLive()},1000);
+function connectLive(){esAt=performance.now();try{es&&es.close();es=new EventSource("/events");es.onmessage=e=>{try{onLive(JSON.parse(e.data))}catch(x){}};es.onerror=()=>{$("#sub").textContent="Reconnecting…"};es.onopen=()=>refreshStatus()}catch(e){}}
 
 // ---------------------------------------------------------------- settings form
 const DIM=[[0,"Never"],[15,"15 s"],[30,"30 s"],[60,"1 min"],[120,"2 min"],[300,"5 min"],[600,"10 min"],[1800,"30 min"]];
@@ -434,18 +442,19 @@ $("#file").onchange=async e=>{
 $("#upGo").onclick=()=>{
   if(!upFile)return;$("#upGo").disabled=true;const prog=$("#upProg"),bar=prog.firstElementChild,info=$("#fileInfo");prog.style.display="";
   const fd=new FormData();fd.append("firmware",upFile,upFile.name);
-  const x=new XMLHttpRequest();x.open("POST","/api/update");
+  const x=new XMLHttpRequest();x.open("POST","/api/update");x.setRequestHeader("X-Detector","1");
   x.upload.onprogress=e=>{if(e.lengthComputable)bar.style.width=(e.loaded/e.total*100)+"%"};
   x.onload=()=>{let j={};try{j=JSON.parse(x.responseText)}catch(e){}
     if(x.status==200&&j.ok){bar.style.width="100%";info.innerHTML=`<span class="ok">Installed ${esc(j.version)}.</span> Restarting…`;waitForRestart(j.version)}
     else{info.innerHTML=`<span class="err">${esc(j.error||"Upload failed ("+x.status+")")}</span>`;prog.style.display="none";$("#upGo").disabled=false}};
-  x.onerror=()=>{info.innerHTML=`<span class="err">The connection dropped during the upload. Nothing was changed: try again.</span>`;prog.style.display="none";$("#upGo").disabled=false};
+  x.timeout=240000;x.ontimeout=x.onerror=()=>{info.innerHTML=`<span class="err">The connection dropped during the upload. Nothing was changed: try again.</span>`;prog.style.display="none";$("#upGo").disabled=false};
   x.send(fd)};
 async function waitForRestart(version){
   const ban=$("#banner");ban.style.display="block";ban.textContent="Restarting the detector…";
   await new Promise(r=>setTimeout(r,4000));
   for(let i=0;i<40;i++){const s=await api("/api/status").catch(()=>null);
     if(s&&s.version){ban.textContent=version&&s.version!=version?`It restarted with ${s.version}: the update didn't start, so it went back.`:`Back up${version?", running "+s.version:""}.`;
+      if(version&&s.version==version){setTimeout(()=>location.reload(),2500);return}  // the new version may have a new page
       setTimeout(()=>ban.style.display="none",6000);load();return}
     await new Promise(r=>setTimeout(r,1500))}
   ban.textContent="It hasn't come back yet. If it's on your home Wi-Fi, try reloading this page in a minute."}

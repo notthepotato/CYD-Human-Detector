@@ -19,6 +19,8 @@ constexpr int kListTop = kHeaderH;
 constexpr int kListH = Canvas8::H - kListTop;
 // Number / choice rows: [-] value [+]
 constexpr int kMinusX = 170, kMinusW = 32, kPlusX = 280, kPlusW = 32, kValueCenter = 241;
+constexpr uint32_t kForgottenMs = 3 * 60000UL;      // a settings page left open closes after this long
+constexpr uint32_t kForgottenCalMs = 15 * 60000UL;  // field calibration: its result waits longer
 constexpr uint32_t kRepeatDelayMs = 450, kRepeatMs = 110;
 constexpr uint32_t kDoubleTapMs = 400;
 
@@ -734,6 +736,22 @@ Ui::Part Ui::hitTest(int x, int y, int& rowIndex) const {
     if (x >= kPlusX - 4) return Part::Plus;
   }
   return Part::Row;
+}
+
+void Ui::releaseTouch() {
+  down_ = false;
+  pressPart_ = Part::None;
+  dragging_ = false;
+}
+
+bool Ui::leaveIfForgotten(uint32_t nowMs) {
+  if (onRadar() || page_ == Page::Calibrate) return false;
+  if (page_ == Page::FieldCal && cal_ && cal_->busy()) return false;  // out walking
+  uint32_t limitMs = page_ == Page::FieldCal ? kForgottenCalMs : kForgottenMs;
+  if (down_ || nowMs - lastTouchMs_ < limitMs) return false;
+  dialog_.open = false;
+  showRadar();
+  return true;
 }
 
 void Ui::touch(bool down, int x, int y, float rawX, float rawY, uint32_t nowMs) {

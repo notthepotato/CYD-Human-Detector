@@ -319,6 +319,8 @@ static void testSettings() {
 
   int errLine = 0;
   CHECK(applyConfigText("units = ft\r\nbeeps = 99\nbad\n", s, &errLine, why, sizeof(why)) == 2 && errLine == 2);
+  // Notepad's "UTF-8 with BOM" isn't a mistake on line 1.
+  CHECK(applyConfigText("\xEF\xBB\xBF# mine\r\nbrightness = 35\r\n", s, &errLine, why, sizeof(why)) == 0 && s.brightness == 35);
 
   // Keys are listed once each, and each one formats.
   for (int i = 0; i < settingKeyCount(); i++) {
@@ -1063,7 +1065,94 @@ static void testFilterLevels() {
   CHECK(last < 0.1f);
 }
 
+// Random junk into everything that reads data from outside. Built with the address and
+// undefined-behavior sanitizers, so touching memory it shouldn't stops the test.
+static void testJunk() {
+  uint32_t seed = 12345;
+  auto rnd = [&](uint32_t n) {
+    seed ^= seed << 13;
+    seed ^= seed >> 17;
+    seed ^= seed << 5;
+    return seed % n;
+  };
+
+  // The radar's reports: whichever byte goes missing or changes, only the report it was in is lost.
+  Bytes stream;
+  const int kReports = 6;
+  for (int i = 0; i < kReports; i++) {
+    Bytes f = trackingFrame({{(int16_t)(100 * i + 50), 2000, 20, 320}});
+    stream.insert(stream.end(), f.begin(), f.end());
+  }
+  for (size_t at = 30; at < 60; at++) {
+    Bytes missing = stream;
+    missing.erase(missing.begin() + at);
+    TrackingParser p;
+    auto got = feedTracking(p, missing);
+    CHECK(got.size() == kReports - 1);
+    CHECK(got[0].tracks[0].xMm == 50 && got[1].tracks[0].xMm == 250);
+    Bytes extra = stream;
+    extra.insert(extra.begin() + at, (uint8_t)0x5A);
+    TrackingParser q;
+    CHECK(feedTracking(q, extra).size() >= kReports - 1);
+  }
+  TrackingParser p;
+  TrackingReading r;
+  for (int i = 0; i < 2000000; i++) {
+    static const uint8_t kLikely[] = {0xAA, 0xFF, 0x03, 0x00, 0x55, 0xCC};
+    p.feed(rnd(3) ? kLikely[rnd(6)] : (uint8_t)rnd(256), r);
+  }
+  CHECK(feedTracking(p, stream).size() >= kReports - 1);
+
+  // Settings: whatever is accepted from a scrambled config.txt can be saved and read back the same.
+  static char good[6144], a[6144], b[6144];
+  Settings all;
+  all.zones[0] = {ZoneType::Ignore, -100, 50, 100, 200};
+  strcpy(all.wifiSsid, "Home");
+  all.fieldMap.set(20);
+  formatSettings(all, kFormatSecrets, good, sizeof(good));
+  std::string text = good;
+  char why[80];
+  int line;
+  for (int i = 0; i < 4000; i++) {
+    std::string t = text;
+    for (uint32_t k = 1 + rnd(12); k > 0; k--) {
+      size_t at = rnd((uint32_t)t.size());
+      switch (rnd(4)) {
+        case 0: t[at] = (char)(1 + rnd(255)); break;
+        case 1: t.erase(at, 1 + rnd(6)); break;
+        case 2: t.insert(at, std::string(1 + rnd(rnd(20) ? 5 : 300), "0123456789-=#., \n\"\\"[rnd(19)])); break;
+        default: t.insert(at, t.substr(rnd((uint32_t)t.size()), rnd(30))); break;
+      }
+      if (t.empty()) t = "x";
+    }
+    Settings s, again;
+    applyConfigText(t.c_str(), s, &line, why, sizeof(why));
+    CHECK(s.rangeCm >= 100 && s.rangeCm <= 800 && s.fovDeg >= 20 && s.fovDeg <= 60 && s.sensitivity <= 4 &&
+          s.brightness <= 100 && s.theme < kThemes && s.ledColor < kLedColors);
+    CHECK(formatSettings(s, kFormatSecrets, a, sizeof(a)) < 4000);
+    CHECK(applyConfigText(a, again, &line, why, sizeof(why)) == 0);
+    formatSettings(again, kFormatSecrets, b, sizeof(b));
+    CHECK(!strcmp(a, b));
+  }
+
+  // Firmware files: damaged ones never crash it, and it never writes anything but the app itself.
+  Bytes app = appImage(90000, "2.1.0"), whole = fullImage(app);
+  for (int i = 0; i < 1500; i++) {
+    bool full = i % 2;
+    Bytes f = full ? whole : app;
+    if (rnd(3) == 0) f.resize(rnd((uint32_t)f.size()));
+    for (uint32_t k = rnd(6); k > 0 && !f.empty(); k--) f[rnd(rnd(2) ? std::min<uint32_t>(600, (uint32_t)f.size()) : (uint32_t)f.size())] = (uint8_t)rnd(256);
+    FakeSink sink;
+    FirmwareStream fs(sink);
+    streamFile(fs, f, rnd(1000) + 1);
+    size_t offset = fs.fullImage() ? kAppOffsetInFullImage : 0;
+    CHECK(sink.got.empty() || (sink.began && offset + sink.got.size() <= f.size() &&
+                               std::equal(sink.got.begin(), sink.got.end(), f.begin() + offset)));
+  }
+}
+
 int main() {
+  testJunk();
   testFilterLevels();
   testFieldCalibration();
   testDistance();

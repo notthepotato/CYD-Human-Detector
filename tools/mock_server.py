@@ -64,7 +64,7 @@ def status():
             WIFI.update(state="connected", ip="192.168.1.57")
             w = dict(WIFI)
     return {
-        "version": "2.3.0", "built": "2026-12-23 21:05 UTC", "board": "ESP32-2432S028R",
+        "version": "2.4.0", "built": "2026-12-23 21:05 UTC", "board": "ESP32-2432S028R",
         "uptime": int(time.time() - START) + 3600, "heap": 142, "time": time.strftime("%Y-%m-%d %H:%M:%S"),
         "radar": {"ok": True, "rate": 10.0, "frames": 12345, "bad": 0, "drops": 0},
         "wifi": {"mode": SETTINGS["wifi"], "state": w["state"], "ssid": SETTINGS["wifi_ssid"], "ip": w["ip"],

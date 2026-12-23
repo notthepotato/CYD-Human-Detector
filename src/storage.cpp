@@ -17,10 +17,14 @@ SPIClass gSdSpi(VSPI);
 Status gStatus = Status::NoCard;
 SemaphoreHandle_t gLock = nullptr;
 bool gLogChecked = false;  // log.csv's header checked this session
+bool gHadCard = false;     // a card worked at some point since the start
+uint32_t gLastRetryMs = 0;
+constexpr uint32_t kRetryMs = 60000;  // a card that's gone is looked for this often, at most
 
 const char* kDir = "/detector";
 const char* kConfigPath = "/detector/config.txt";
 const char* kConfigNewPath = "/detector/config.new";
+const char* kConfigTooBigPath = "/detector/config-too-big.txt";
 const char* kLogPath = "/detector/log.csv";
 const char* kOldLogPath = "/detector/log-old.csv";
 constexpr size_t kMaxLogBytes = 4 * 1024 * 1024;  // then log.csv becomes log-old.csv
@@ -37,6 +41,7 @@ Status mount() {
   gLogChecked = false;
   if (!SD.begin(Pin::SdCs, gSdSpi, 4000000) || SD.cardType() == CARD_NONE) return Status::NoCard;
   if (!SD.exists(kDir) && !SD.mkdir(kDir)) return Status::Error;
+  gHadCard = true;
   return Status::Ready;
 }
 
@@ -87,7 +92,9 @@ void scanFolder(const char* folder, UpdateFile& best) {
     if (slash) name = slash + 1;
     if (name[0] == '.' || !endsWithNoCase(name, ".bin")) continue;
     UpdateFile f;
-    snprintf(f.path, sizeof(f.path), "%s%s%s", folder, strcmp(folder, "/") ? "/" : "", name);
+    if (snprintf(f.path, sizeof(f.path), "%s%s%s", folder, strcmp(folder, "/") ? "/" : "", name) >= (int)sizeof(f.path)) {
+      continue;  // a name this long can't be opened
+    }
     snprintf(f.name, sizeof(f.name), "%s", name);
     entry.close();
     inspect(f.path, f);
@@ -120,16 +127,20 @@ Status remount() {
 
 Status status() { return gStatus; }
 
-bool readConfig(char* out, size_t outLen, size_t& len) {
+bool readConfig(char* out, size_t outLen, size_t& len, bool& tooBig) {
   Guard g;
   len = 0;
+  tooBig = false;
   if (gStatus != Status::Ready) return false;
   File f = SD.open(kConfigPath, FILE_READ);
   if (!f) return false;
   size_t size = f.size();
   if (size >= outLen) {
     f.close();
-    Serial.printf("config.txt is too big (%u bytes)\n", (unsigned)size);
+    Serial.printf("config.txt is too big (%u bytes): renamed config-too-big.txt\n", (unsigned)size);
+    tooBig = true;
+    SD.remove(kConfigTooBigPath);
+    SD.rename(kConfigPath, kConfigTooBigPath);
     return false;
   }
   len = f.read((uint8_t*)out, size);
@@ -156,10 +167,7 @@ bool writeConfig(const char* text) {
   return SD.rename(kConfigNewPath, kConfigPath);
 }
 
-bool appendLog(const char* row) {
-  Guard g;
-  if (gStatus != Status::Ready) return false;
-
+static bool addRow(const char* row) {
   bool isNew = !SD.exists(kLogPath);
   if (!isNew) {
     File existing = SD.open(kLogPath, FILE_READ);
@@ -187,18 +195,28 @@ bool appendLog(const char* row) {
   gLogChecked = true;
 
   File f = SD.open(kLogPath, FILE_APPEND);
-  if (!f) {
-    gStatus = Status::Error;
-    return false;
-  }
+  if (!f) return false;
   if (isNew) f.print(logHeader());
   size_t written = f.print(row);
   f.close();  // close every time so pulling the power loses at most one row
-  if (written == 0) {
-    gStatus = Status::Error;
+  return written > 0;
+}
+
+bool appendLog(const char* row) {
+  Guard g;
+  if (gStatus == Status::Ready) {
+    if (addRow(row)) return true;
+  } else if (!gHadCard || millis() - gLastRetryMs < kRetryMs) {
     return false;
   }
-  return true;
+  // The card stumbled, or was taken out (and maybe put back): start it again, once.
+  gLastRetryMs = millis();
+  Serial.println("SD card: starting it again");
+  if (remount() == Status::Ready) {
+    if (addRow(row)) return true;
+    gStatus = Status::Error;
+  }
+  return false;
 }
 
 bool logSize(uint32_t& size) {
@@ -260,7 +278,7 @@ bool streamFile(const char* path, bool (*sink)(const uint8_t*, size_t, void*), v
 
 bool markInstalled(const char* path) {
   Guard g;
-  char to[80];
+  char to[sizeof(UpdateFile::path) + 12];
   snprintf(to, sizeof(to), "%s.installed", path);
   SD.remove(to);
   return SD.rename(path, to);

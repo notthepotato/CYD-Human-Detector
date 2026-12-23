@@ -1,0 +1,4 @@
+#pragma once
+#define ESP_IDF_VERSION_MAJOR 5
+#define CONFIG_LWIP_IPV6 0
+#define CONFIG_LWIP_MAX_SOCKETS 16

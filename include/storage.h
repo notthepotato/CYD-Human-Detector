@@ -15,11 +15,13 @@ Status begin();    // at start-up
 Status remount();  // after a card might have been put in or swapped
 Status status();
 
-// config.txt. readConfig: false if there's none (or it doesn't fit).
-bool readConfig(char* out, size_t outLen, size_t& len);
+// config.txt. readConfig: false if there's none, or it's too big to be one: that sets tooBig, and
+// it's renamed config-too-big.txt so writing a new one doesn't lose it.
+bool readConfig(char* out, size_t outLen, size_t& len, bool& tooBig);
 bool writeConfig(const char* text);
 
-// Adds a row (logHeader() format) to log.csv. An old-format log is renamed log-old.csv first.
+// Adds a row (logHeader() format) to log.csv. An old-format log is renamed log-old.csv first. If
+// the card was pulled out and put back, or stumbled, it's started again and the row still gets in.
 bool appendLog(const char* row);
 // For the web app's download.
 bool logSize(uint32_t& size);
@@ -29,7 +31,7 @@ int readLog(uint32_t offset, uint8_t* buf, size_t len);  // bytes read, -1 on er
 struct UpdateFile {
   bool found = false;      // a file that can be installed
   bool problem = false;    // a .bin that can't (see check)
-  char path[64] = "";
+  char path[160] = "";
   char name[40] = "";
   uint32_t size = 0;
   bool fullImage = false;

@@ -862,6 +862,7 @@ int applyConfigText(const char* text, Settings& s, int* firstErrorLine, char* wh
   int errors = 0, lineNumber = 0;
   if (firstErrorLine) *firstErrorLine = 0;
   const char* p = text;
+  if (!strncmp(p, "\xEF\xBB\xBF", 3)) p += 3;  // Notepad's "UTF-8 with BOM"
   while (*p) {
     const char* end = strchr(p, '\n');
     size_t len = end ? (size_t)(end - p) : strlen(p);

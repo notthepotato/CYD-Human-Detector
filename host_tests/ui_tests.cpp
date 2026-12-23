@@ -341,7 +341,41 @@ static void testFieldCalPage() {
   CHECK(!cal.active() && r.ui.page() == ui::Ui::Page::Menu);
 }
 
+// Settings pages close by themselves, so the screen can go back to dimming.
+static void testForgotten() {
+  constexpr uint32_t kMinute = 60000;
+  Rig r;
+  FieldCalibration cal;
+  r.ui.begin(&r.s, &cal);
+  CHECK(!r.ui.leaveIfForgotten(r.now + 60 * kMinute));  // nothing to leave
+  r.press(300, 16);  // the gear
+  CHECK(r.ui.page() == ui::Ui::Page::Menu);
+  CHECK(!r.ui.leaveIfForgotten(r.now + 2 * kMinute) && r.ui.page() == ui::Ui::Page::Menu);
+  CHECK(r.ui.leaveIfForgotten(r.now + 4 * kMinute) && r.ui.onRadar());
+  // A question left open closes without an answer.
+  r.ui.confirm("Update", "a", "b", "Install", ui::Action::InstallSdUpdate, false);
+  CHECK(!r.ui.onRadar() && r.ui.leaveIfForgotten(r.now + 4 * kMinute) && r.ui.onRadar());
+  CHECK(!r.got(ui::Action::InstallSdUpdate));
+  // Not during a walk or a touch calibration, and a field calibration's result waits longer.
+  r.ui.openPage(ui::Ui::Page::FieldCal);
+  r.press(240, 214);  // Start
+  CHECK(cal.busy() && !r.ui.leaveIfForgotten(r.now + 60 * kMinute));
+  r.ui.showRadar();
+  r.ui.openPage(ui::Ui::Page::FieldCal);
+  CHECK(!cal.busy() && !r.ui.leaveIfForgotten(r.now + 10 * kMinute) && r.ui.leaveIfForgotten(r.now + 16 * kMinute));
+  r.ui.startCalibration(true);
+  CHECK(!r.ui.leaveIfForgotten(r.now + 60 * kMinute) && r.ui.calibrating());
+  r.ui.showRadar();
+  // A press that an update interrupts never turns into a tap.
+  r.draw();
+  r.ui.touch(true, 300, 16, 0, 0, r.now);
+  r.ui.releaseTouch();
+  r.ui.touch(false, 300, 16, 0, 0, r.now + 50);
+  CHECK(r.ui.onRadar());
+}
+
 int main() {
+  testForgotten();
   testFieldCalPage();
   testDistanceCheck();
   testNavigation();
