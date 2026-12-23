@@ -6,6 +6,7 @@ A standalone people detector built from two cheap parts: the **ESP32-2432S028R "
 
 - **Real tracking, not raw dots.** The radar's reports jitter, swap places and include reflections that aren't people. The firmware tracks each person, smooths their movement, keeps their number while they move, rides out short dropouts, and hides echoes and clutter. ([How it works](#filtering-how-the-dots-stay-steady))
 - **Field calibration.** Walk your field with it for a minute or two and it tunes its own filters to hide false people there. ([How](#field-calibration))
+- **Filter levels** from Off to Max, like the modes on a car radar detector. ([What they do](#filter-levels))
 - **Zones.** Draw up to 4 areas on the screen or in the web app: **ignore** a fan or a window, or **alert** only for a doorway.
 - **Settings on the touch screen**, and a **web app** on your phone over its own Wi-Fi hotspot or your home network, with a live radar view.
 - **Updates without a cable:** upload a new version from the web app, or drop a `.bin` on the SD card. A bad update rolls itself back.
@@ -106,7 +107,9 @@ Either file works for either route: the full image is recognized and only its ap
 
 ### Settings on the screen
 
-**Settings** has: **Detection** (range, angle, sensitivity, smoothing, hold time, echo and clutter filters), **Zones**, **Alerts & LED**, **Display** (units, brightness, dim when idle, color theme, trails, upside down, inverted colors, touch calibration), **Wi-Fi**, **Battery**, **Activity** (the last 20 visits), **Updates** and **System** (radar link health, memory, raw radar reports, save settings to the SD card, restart, reset). Use **−** / **+** (hold to repeat) and **‹** / **›**; drag a list to scroll. Changes take effect at once and are saved a moment later.
+**Settings** has: **Detection** (range, angle, smoothing, hold time, distance check), **Filtering** ([levels](#filter-levels) and the individual filters), **Field calibration**, **Zones**, **Alerts & LED**, **Display** (units, brightness, dim when idle, color theme, trails, upside down, inverted colors, touch calibration), **Wi-Fi**, **Battery**, **Activity** (the last 20 visits), **Updates** and **System** (radar link health, memory, raw radar reports, save settings to the SD card, restart, reset). Use **−** / **+** (hold to repeat) and **‹** / **›**; drag a list to scroll. Changes take effect at once.
+
+**Everything is remembered.** Settings, zones, Wi-Fi, calibrations: all saved in the board's own flash about half a second after the last change, no SD card needed. They survive restarts, power cuts and firmware updates over Wi-Fi, SD card or PlatformIO. The one thing that erases them is flashing the **full** `.bin` over USB, because it covers the whole flash; with an SD card in, the settings come back from `config.txt` (except passwords and touch calibration). The visit count and the Activity list start over at each power-on; `log.csv` keeps the full history.
 
 ## Field calibration
 
@@ -119,7 +122,7 @@ Tunes the filters to a place, so it stops showing people who aren't there. **Set
 | ![Walk 1 instructions and a Start button](docs/images/field-cal-1.png) | ![Walking: 60 s left, a progress bar and Done](docs/images/field-cal-2.png) | ![Result: false people 37 to 1, friend shows 98% of the time, Discard and Keep](docs/images/field-cal-3.png) |
 |---|---|---|
 
-*(Simulated walks.)* Nothing beeps or is logged during the walks. Do the [distance check](#distance-check) first if you need it, and calibrate again when the field or the way you hold the detector changes. To undo it: Detection, **Forget learned spots**, and set **Sensitivity** and **Steady filter** back to Normal and Off.
+*(Simulated walks.)* Nothing beeps or is logged during the walks. Do the [distance check](#distance-check) first if you need it, and calibrate again when the field or the way you hold the detector changes. It's saved as the **Field** filter level, so you can switch to another level and back. To remove it: Filtering, **Forget field calibration**.
 
 **What it can't do:** the radar finds people by their movement, and the board can't feel its own movement. While you walk, every wall moves as far as the radar can tell, so some false people can remain, and a person standing dead still looks just like a wall. For the most trustworthy reading, stop and hold it still for a second or two.
 
@@ -145,6 +148,22 @@ Up to 4 rectangles on the floor, as the radar sees it:
 **On the screen:** Settings › Zones › **+ Add**, tap one corner, then the opposite one. Tap a zone to select it: **Type** switches ignore/alert, **Delete** removes it. Or tap a person on the radar page and choose **Ignore spot**.
 **In the web app:** **Zones**, drag a rectangle on the radar, pick ignore/alert, **Save zones**. People show live, which helps place them.
 
+## Filter levels
+
+**Settings › Filtering › Filter level** (or the web app). The radar screen shows the level at the top right.
+
+| Level | What you get |
+|---|---|
+| **Off** | Everything the radar reports, at once, reflections and all. Only the range, angle and zones still apply. |
+| **Low** | People show quickly; only echoes right behind someone are hidden |
+| **Medium** | The default: a good balance for most places |
+| **High** | Fewer false people. New ones take about half a second to show, and whatever stays put for a minute is hidden. |
+| **Max** | Only clear, steady movement. People take about a second to show, and can vanish when they stand still. |
+| **Field** | What your [field calibration](#field-calibration) found (there once you've done one) |
+| **Custom** | Shown when you've changed one of the individual filters below the level |
+
+![Filtering page: level High, what it does, and the individual filters](docs/images/settings-filtering.png)
+
 ## Filtering: how the dots stay steady
 
 Every report (about 10 a second) goes through these steps:
@@ -152,7 +171,7 @@ Every report (about 10 a second) goes through these steps:
 1. **Out of bounds:** anything past the **range**, wider than the **angle**, inside an **ignore zone**, or (if **count still targets** is off) not moving at all, is dropped.
 2. **Who's who:** each report is matched to the person it most likely belongs to, given where they were heading. So when two people cross, or the radar swaps them between its slots, they keep their numbers.
 3. **Smoothing:** an alpha-beta filter steadies the position and works out speed and direction. **Smoothing** low/medium/high trades steadiness against lag.
-4. **Confirmation:** something new shows only once it's been seen in enough of its first reports (**sensitivity** fast: 2 of 3, normal: 3 of 5, strict: 5 of 7, strictest: 9 of 12), so a one-off reflection never appears.
+4. **Confirmation:** something new shows only once it's been seen in enough of its first reports (**sensitivity** instant: at once, fast: 2 of 3, normal: 3 of 5, strict: 5 of 7, strictest: 9 of 12), so a one-off reflection never appears.
 5. **Hold:** when the radar loses someone, they're kept (dimmed) for the **hold time**, drifting to a stop, so a short dropout doesn't end a visit or give them a new number.
 6. **Echoes** (**hide echoes**): radar reflections often make a "copy" right behind a person, at the same angle, moving with them. New tracks like that are hidden; one that walks off on its own becomes a person after about a second.
 7. **Clutter** (**hide clutter**, off by default): something that keeps being reported in one spot but never moves more than half a meter, for longer than **clutter after**, is hidden and its spot remembered for a few minutes. Someone walking past it still shows. (A person sitting perfectly still for that long could be hidden too, which is why it's off by default: an ignore zone is the precise fix.)
@@ -245,7 +264,8 @@ g++ -std=c++17 -Iinclude host_tests/host_tests.cpp src/tracking_protocol.cpp src
 g++ -std=c++17 -DPROGMEM= -Iinclude -Itools/host_stubs -I".pio/libdeps/cyd/Adafruit GFX Library" host_tests/ui_tests.cpp src/ui.cpp src/radar_view.cpp src/canvas8.cpp src/settings.cpp src/tracker.cpp src/detector.cpp src/calibration.cpp src/field_cal.cpp -o host_tests/ui_run && host_tests/ui_run
 ```
 
-- `tools/qemu_smoke.py`: boots the real firmware in Espressif's QEMU, feeds it RD-03D frames of a person walking in and out, and checks the arrival, departure and radar-lost handling.
+- **USB console** (Serial Monitor, 115200 baud): type any `config.txt` line, such as `filter = max`, to change a setting; `show` lists them, `restart` restarts.
+- `tools/qemu_smoke.py`: boots the real firmware in Espressif's QEMU, feeds it RD-03D frames of a person walking in and out, and checks the arrival, departure and radar-lost handling, then changes settings, cuts the power and checks they're all still there.
 - `tools/mock_server.py`: a fake detector for working on the web app (`python3 tools/mock_server.py`, then http://localhost:8080). `tools/web_test.py` drives it in a browser.
 - `tools/render_screens.py`: renders `docs/images/` from the firmware's drawing code.
 

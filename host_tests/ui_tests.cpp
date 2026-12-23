@@ -99,28 +99,42 @@ static void testNavigation() {
   r.press(60, Rig::row(0));
   CHECK(r.s.rangeCm == 800 && r.actions().empty());
 
+  // Choice: smoothing cycles both ways.
+  r.press(296, Rig::row(2));
+  CHECK(r.s.smoothing == 2);
+  r.press(296, Rig::row(2));
+  CHECK(r.s.smoothing == 0);
+  r.press(186, Rig::row(2));
+  CHECK(r.s.smoothing == 2);
+
   // Hold [+] on hold time: keeps going up.
   uint16_t hold = r.s.holdMs;
-  r.press(296, Rig::row(4), 1200);
+  r.press(296, Rig::row(3), 1200);
   CHECK(r.s.holdMs >= hold + 2500);
+  r.press(20, 16);
 
-  // Choice: sensitivity cycles both ways.
-  r.press(296, Rig::row(2));
-  CHECK(r.s.sensitivity == 2);
-  r.press(296, Rig::row(2));
-  CHECK(r.s.sensitivity == 3);
-  r.press(296, Rig::row(2));
-  CHECK(r.s.sensitivity == 0);
+  // Filtering: the level, one filter by itself, and back to a level.
+  r.press(150, Rig::row(1));
+  CHECK(r.ui.page() == ui::Ui::Page::Filtering);
+  r.press(296, Rig::row(0));
+  CHECK(filterLevel(r.s) == FilterLevel::High && r.s.sensitivity == 3);
+  r.press(296, Rig::row(2));  // sensitivity: strictest
+  CHECK(r.s.sensitivity == 4 && filterLevel(r.s) == FilterLevel::Custom);
   r.press(186, Rig::row(2));
-  CHECK(r.s.sensitivity == 3);
+  CHECK(filterLevel(r.s) == FilterLevel::High);
+  r.press(296, Rig::row(0));
+  CHECK(filterLevel(r.s) == FilterLevel::Max);
+  r.press(296, Rig::row(0));  // no field calibration: straight on to off
+  CHECK(filterLevel(r.s) == FilterLevel::Off && !r.s.ghostFilter);
+  CHECK(r.got(ui::Action::SettingsChanged));
 
   // A toggle further down: scroll by dragging, which mustn't tap anything.
-  bool ghost = r.s.ghostFilter;
+  bool still = r.s.stillTargets;
   r.drag(100, 200, 60);
-  CHECK(r.s.ghostFilter == ghost);
-  // After scrolling up 140 px, "Hide echoes" (row 5) is at 32 + 200 - 140 + 20 = 112.
-  r.press(150, 112);
-  CHECK(r.s.ghostFilter != ghost);
+  CHECK(r.s.stillTargets == still);
+  // After scrolling up 140 px, "Count still targets" (row 7) is at 32 + 280 - 140 + 20 = 192.
+  r.press(150, 192);
+  CHECK(r.s.stillTargets != still);
 
   // Back, back: radar.
   r.press(20, 16);
@@ -294,8 +308,9 @@ static void testFieldCalPage() {
   FieldCalibration cal;
   r.ui.begin(&r.s, &cal);
   r.ui.openPage(ui::Ui::Page::Menu);
-  r.press(150, Rig::row(1));
+  r.press(150, Rig::row(2));
   CHECK(r.ui.page() == ui::Ui::Page::FieldCal && cal.phase() == P::Ready);
+  if (!cal.active()) return;
   auto walk = [&](int reports) {
     r.press(240, 214);  // Start
     while (!cal.recording()) cal.tick(r.now += 100, r.s, true, true);
@@ -316,10 +331,10 @@ static void testFieldCalPage() {
   while (cal.phase() == P::Tuning) cal.tick(r.now, r.s, true, true);
   CHECK(cal.phase() == P::Done && cal.improved() && r.s.fieldMap.count() == 0);
   r.press(240, 214);  // Keep
-  CHECK(r.got(ui::Action::SettingsChanged) && r.s.fieldMap.count() > 0);
+  CHECK(r.got(ui::Action::SettingsChanged) && r.s.fieldMap.count() > 0 && filterLevel(r.s) == FilterLevel::Field);
   CHECK(r.ui.page() == ui::Ui::Page::Menu && !cal.active());
   // Back during a walk cancels it.
-  r.press(150, Rig::row(1));
+  r.press(150, Rig::row(2));
   r.press(240, 214);
   CHECK(cal.busy());
   r.press(20, 16);

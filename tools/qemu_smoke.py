@@ -41,6 +41,49 @@ def free_port():
     return port
 
 
+def console(qemu, image, commands, after):
+    """Boots, types `commands` into the USB serial console, waits `after` seconds, then cuts the power."""
+    port = free_port()
+    proc = subprocess.Popen(
+        [qemu, "-nographic", "-machine", "esp32", "-m", "4M", "-drive", "file=%s,if=mtd,format=raw" % image,
+         "-serial", "tcp:127.0.0.1:%d,server=on,wait=on" % port, "-serial", "null", "-serial", "null",
+         "-monitor", "none"],
+        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, stdin=subprocess.DEVNULL)
+    for _ in range(100):
+        try:
+            uart = socket.create_connection(("127.0.0.1", port))
+            break
+        except OSError:
+            time.sleep(0.1)
+    uart.settimeout(0.2)
+    log = ""
+
+    def read_for(seconds, until=None):
+        nonlocal log
+        end = time.time() + seconds
+        mark = len(log)
+        while time.time() < end and not (until and until in log[mark:]):
+            try:
+                log += uart.recv(4096).decode(errors="replace")
+            except socket.timeout:
+                pass
+
+    read_for(25, "Ready.")
+    read_for(5)  # the start-up screen
+    for c in commands:
+        uart.sendall((c + "\n").encode())
+        read_for(3, "(end)" if c == "show" else "OK")
+    read_for(after)
+    proc.kill()  # no clean shutdown, like pulling the plug
+    proc.wait(10)
+    uart.close()
+    return log
+
+
+CHANGED = {"filter": "max", "theme": "blue", "brightness": "35", "units": "m", "show_raw": "on",
+           "zone2": "alert, -100, 50, 100, 300", "distance_offset": "-45", "wifi_ssid": "Field Wifi"}
+
+
 def boot(qemu, image, seconds, feed):
     port = free_port()
     uart0 = image + ".uart0.log"
@@ -126,6 +169,19 @@ def main():
         problems.append("didn't start a second time")
     if "Guru Meditation" in log2 or "Backtrace:" in log2:
         problems.append("crashed on the second start")
+
+    # Change settings, cut the power about a second later, and see that they're all there afterwards.
+    typed = console(qemu, image, ["%s = %s" % kv for kv in CHANGED.items()], 1.0)
+    if typed.count("OK") != len(CHANGED):
+        problems.append("settings typed over USB weren't all accepted:\n" + typed[-600:])
+    kept = console(qemu, image, ["show"], 0.2)
+    for key, value in CHANGED.items():
+        if "%s = %s" % (key, value) not in kept.replace("\r", ""):
+            problems.append("lost after a power cut: %s = %s" % (key, value))
+    if "sensitivity = strictest" not in kept:
+        problems.append("filter = max didn't set the filters")
+    print("Settings after a power cut: %d of %d kept" % (
+        sum("%s = %s" % kv in kept.replace("\r", "") for kv in CHANGED.items()), len(CHANGED)))
 
     if problems:
         print("QEMU smoke test FAILED:\n  " + "\n  ".join(problems))

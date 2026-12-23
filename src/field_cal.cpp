@@ -202,10 +202,12 @@ void FieldCalibration::learnMap(int from, int to, int level, FieldMap& map) cons
 Settings FieldCalibration::candidate(int index) const {
   Settings s = base_;
   if (index < 0) return s;
-  s.sensitivity = (uint8_t)(1 + index % kSensitivities);
-  s.steadyFilter = (uint8_t)(index / kSensitivities % kSteadies);
+  s.fieldCalibrated = true;
+  s.fieldSensitivity = (uint8_t)(2 + index % kSensitivities);
+  s.fieldSteady = (uint8_t)(index / kSensitivities % kSteadies);
   const FieldMap& map = maps_[index / (kSensitivities * kSteadies)];
   s.fieldMap = s.mirror ? map.mirrored() : map;  // stored as the radar sees it
+  setFilterLevel(s, FilterLevel::Field);
   return s;
 }
 
@@ -241,9 +243,10 @@ int FieldCalibration::percent() const { return (index_ + 1) * 100 / (kCandidates
 
 // What the filters cost: slower to show someone, or places where nobody can first appear.
 float FieldCalibration::cost(const Settings& s) {
-  static const float kSens[4] = {0, 0, 0.01f, 0.03f};
+  static const float kSens[5] = {0, 0, 0, 0.01f, 0.03f};
   static const float kSteady[3] = {0, 0.01f, 0.03f};
-  return kSens[s.sensitivity % 4] + kSteady[s.steadyFilter % 3] + 0.25f * s.fieldMap.count() / FieldMap::kCells;
+  return kSens[s.sensitivity % 5] + kSteady[s.steadyFilter % 3] +
+         (s.useFieldMap ? 0.25f * s.fieldMap.count() / FieldMap::kCells : 0);
 }
 
 float FieldCalibration::value(int index) const {
@@ -280,7 +283,9 @@ void FieldCalibration::finishTuning() {
 }
 
 void FieldCalibration::apply(Settings& s) const {
-  s.sensitivity = result_.sensitivity;
-  s.steadyFilter = result_.steadyFilter;
+  s.fieldCalibrated = true;
+  s.fieldSensitivity = result_.sensitivity;
+  s.fieldSteady = result_.steadyFilter;
   s.fieldMap = result_.fieldMap;
+  setFilterLevel(s, FilterLevel::Field);
 }

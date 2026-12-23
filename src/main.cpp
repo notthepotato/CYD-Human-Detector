@@ -80,7 +80,7 @@ uint8_t gQr[57 * 57];
 int gQrSize = 0;
 char gQrFor[96] = "";
 
-constexpr uint32_t kSaveDelayMs = 1500;  // settings are saved this long after the last change
+constexpr uint32_t kSaveDelayMs = 500;  // settings are saved this long after the last change
 
 // ------------------------------------------------------------------ settings
 
@@ -89,7 +89,10 @@ uint32_t randomWord() { return esp_random(); }
 void saveSettings() {
   gSavePending = false;
   formatSettings(gSettings, kFormatSecrets, gText, sizeof(gText));
-  gPrefs.putString("cfg", gText);
+  if (gPrefs.putString("cfg", gText) != strlen(gText)) {
+    Serial.println("Settings NOT saved: writing to flash failed");
+    gUi.toast("Couldn't save the settings", millis());
+  }
   if (storage::status() == storage::Status::Ready) {
     size_t len = formatSettings(gSettings, kFormatComments, gText, sizeof(gText));
     if (len < sizeof(gText) && storage::writeConfig(gText)) gPrefs.putUInt("cfghash", textHash(gText, len));
@@ -412,6 +415,38 @@ void handleUiActions(uint32_t now) {
         break;
       default:
         break;
+    }
+  }
+}
+
+// Over USB (Serial Monitor, 115200 baud): "brightness = 40" and any other config.txt line changes
+// a setting, "show" lists them, "restart" restarts.
+void handleSerial() {
+  static char text[160];
+  static size_t len = 0;
+  while (Serial.available()) {
+    char c = (char)Serial.read();
+    if (c != '\n' && c != '\r') {
+      if (len < sizeof(text) - 1) text[len++] = c;
+      continue;
+    }
+    text[len] = '\0';
+    len = 0;
+    if (!strcmp(text, "show")) {
+      formatSettings(gSettings, 0, gText, sizeof(gText));
+      Serial.print(gText);
+      Serial.println("(end)");
+    } else if (!strcmp(text, "restart")) {
+      restartNow("Restart");
+    } else {
+      char why[80] = "";
+      ConfigLine r = applyConfigLine(text, gSettings, why, sizeof(why));
+      if (r == ConfigLine::Applied) {
+        markChanged();
+        Serial.println("OK");
+      } else if (r == ConfigLine::Error) {
+        Serial.printf("Not changed: %s\n", why);
+      }
     }
   }
 }
@@ -804,6 +839,7 @@ void loop() {
   handleBootButton(now);
   handleUiActions(now);
   handleNetMessages(now);
+  handleSerial();
   if (gSettingsDirty) applySettings();
   if (gSavePending && (int32_t)(now - gSaveDueMs) >= 0) saveSettings();
 

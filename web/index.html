@@ -210,7 +210,8 @@ function hasAlertZones(z){return z.some(x=>x&&x.type=="alert")}
 
 // ---------------------------------------------------------------- live view
 const dots={};  // id -> {x,y,tx,ty,trail:[]}
-let showRaw=false;$("#showRaw").onchange=e=>showRaw=e.target.checked;
+let showRaw=false;try{showRaw=localStorage.showRaw=="1"}catch(e){}
+$("#showRaw").checked=showRaw;$("#showRaw").onchange=e=>{showRaw=e.target.checked;try{localStorage.showRaw=showRaw?"1":"0"}catch(x){}};
 function onLive(d){
   live=d;live.at=performance.now();
   const ids=new Set();
@@ -256,18 +257,21 @@ const FORM=[
  ["Detection",[
   ["range","Range","dist",100,800,"Ignore anything farther away"],
   ["field_of_view","Angle each side","num",20,60,"Ignore anything wider than this from straight ahead",5,"°"],
-  ["sensitivity","Sensitivity","sel",["fast","normal","strict","strictest"],"How sure it must be before someone shows up. Strictest ignores the most stray reflections."],
-  ["steady_filter","Steady filter","sel",["off","normal","strong"],"Only show someone new once they move smoothly, not in jumps"],
-  ["field_map","Field map","map","Spots that field calibration learned to ignore. Run it on the detector: Settings › Field calibration"],
   ["smoothing","Smoothing","sel",["low","medium","high"],"High is steadier but follows people a little behind"],
   ["hold_time","Hold time","num",0,10,"Keep showing someone this long after the radar loses them",.5," s"],
+  ["mirror","Swap left and right","bool","If people show up on the wrong side"],
+  ["distance_offset","Distance correction","num",-300,300,"If it reads too far, go negative. The detector can work it out: Settings › Detection › Distance check",5," cm"],
+  ["distance_scale","Distance scale","num",60,140,"Only if the error grows with distance",1,"%"]]],
+ ["Filtering",[
+  ["filter","Filter level","level","Off shows everything the radar reports. Max shows only clear, steady movement. Field is what the field calibration found."],
+  ["sensitivity","Sensitivity","sel",["instant","fast","normal","strict","strictest"],"How sure it must be before someone shows up"],
+  ["steady_filter","Steady filter","sel",["off","normal","strong"],"Only show someone new once they move smoothly, not in jumps"],
   ["ghost_filter","Hide echoes","bool","Copies of a person that show up right behind them"],
   ["clutter_filter","Hide clutter","bool","Spots that keep showing up in one place but never move around, like a fan"],
   ["clutter_seconds","Clutter after","num",10,600,"",10," s"],
   ["still_targets","Count still targets","bool","Reports of things that aren't moving at all"],
-  ["mirror","Swap left and right","bool","If people show up on the wrong side"],
-  ["distance_offset","Distance correction","num",-300,300,"If it reads too far, go negative. The detector can work it out: Settings › Detection › Distance check",5," cm"],
-  ["distance_scale","Distance scale","num",60,140,"Only if the error grows with distance",1,"%"]]],
+  ["use_field_map","Ignore learned spots","bool","The ones field calibration found"],
+  ["field_map","Learned spots","map","From field calibration. Run it on the detector: Settings › Field calibration"]]],
  ["Alerts & LED",[
   ["alert_distance","Alert distance","dist",30,800,"Someone counts as here within this (when no alert zones are set)"],
   ["clear_seconds","Clear after","num",1,120,"Seconds with nobody before it shows CLEAR",1," s"],
@@ -300,6 +304,8 @@ function control(f){
   const [k,label,type]=f;const v=S[k];let h="",help="";
   const row=c=>`<div class="row"><label>${esc(label)}${help?`<small>${esc(help)}</small>`:""}</label>${c}</div>`;
   if(type=="bool"){help=f[3]||"";return row(`<label class="sw"><input type="checkbox" data-k="${k}" ${v=="on"?"checked":""}><i></i></label>`)}
+  if(type=="level"){help=f[3];const o=["off","low","medium","high","max"];if(S.field_filter!="off")o.push("field");if(v=="custom")o.push("custom");
+    return row(`<select data-k="${k}">${o.map(x=>`<option value="${x}" ${x==v?"selected":""}>${x[0].toUpperCase()+x.slice(1)}</option>`).join("")}</select>`)}
   if(type=="map"){help=f[3];const n=v&&v!="off"?[...v].reduce((t,c)=>t+(parseInt(c,16).toString(2).match(/1/g)||[]).length,0):0;return row(n?`<button class="b d" data-clearmap>Forget ${n} spots</button>`:`<span class="v">None</span>`)}
   if(type=="sel"){help=f[4]||"";const names=f[5];return row(`<select data-k="${k}">${f[3].map((o,i)=>`<option value="${o}" ${o==v?"selected":""}>${esc(names?names[i]:o[0].toUpperCase()+o.slice(1))}</option>`).join("")}</select>`)}
   if(type=="dim"){help=f[3];return row(`<select data-k="${k}">${DIM.map(d=>`<option value="${d[0]}" ${d[0]==+v?"selected":""}>${d[1]}</option>`).join("")}</select>`)}
@@ -315,10 +321,13 @@ function buildForm(){
   bindInputs($("#form"));syncLiveToggles()}
 function syncLiveToggles(){$$('#live [data-k]').forEach(i=>i.checked=S[i.dataset.k]=="on")}
 function valueOf(i){if(i.type=="checkbox")return i.checked?"on":"off";if(i.dataset.dist!=null)return i.value+(feet?" ft":" m");return i.value}
+// A filter level changes several settings, and changing one of those makes it Custom: fetch them again.
+const FILTERS=["filter","sensitivity","steady_filter","ghost_filter","clutter_filter","still_targets","use_field_map"];
+async function reloadSettings(){const s=await api("/api/settings").catch(()=>null);if(s&&s.units){S=s;buildForm()}}
 async function save(k,v){
   const old=S[k];S[k]=v;
   const r=await api("/api/settings",{[k]:v}).catch(()=>({error:"No connection"}));
-  if(r.ok){toast("Saved");if(k=="units"){feet=v=="ft";buildForm()}if(k=="web_password")S.web_password_set=!!v}
+  if(r.ok){toast("Saved");if(k=="units"){feet=v=="ft";buildForm()}if(k=="web_password")S.web_password_set=!!v;if(FILTERS.includes(k))setTimeout(reloadSettings,500)}
   else{S[k]=old;toast((r.errors&&r.errors[k])||r.error||"Not saved",1);buildForm()}}
 function bindInputs(root){
   root.querySelectorAll("[data-k]").forEach(i=>{
@@ -327,7 +336,7 @@ function bindInputs(root){
     else if(i.type=="text"||i.type=="password"){i.onchange=()=>save(k,i.value.trim())}
     else i.onchange=()=>save(k,valueOf(i))})}
 bindInputs($("#live"));
-document.addEventListener("click",async e=>{if(e.target.closest("[data-clearmap]")&&confirm("Forget the learned spots?")){await save("field_map","off");buildForm();return}const b=e.target.closest("[data-act]");if(!b)return;
+document.addEventListener("click",async e=>{if(e.target.closest("[data-clearmap]")&&confirm("Forget the learned spots?")){if(S.filter=="field")await save("filter","medium");await save("field_filter","off");await save("field_map","off");buildForm();return}const b=e.target.closest("[data-act]");if(!b)return;
   if(b.dataset.confirm&&!confirm(b.dataset.confirm))return;
   const r=await api("/api/action",{do:b.dataset.act}).catch(()=>({error:"No connection"}));
   if(!r.ok){toast(r.error||"Didn't work",1);return}

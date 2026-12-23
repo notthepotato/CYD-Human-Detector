@@ -32,7 +32,7 @@ constexpr int kDelX = 238, kDelY = 206, kDelW = 78, kDelH = 30;
 enum RowId : uint8_t {
   R_None,
   // menu
-  R_Detection, R_FieldCal, R_Zones, R_Alerts, R_Display, R_Wifi, R_Battery, R_Activity, R_Updates, R_System,
+  R_Detection, R_Filtering, R_FilterLevel, R_FilterHelp, R_UseMap, R_FieldCal, R_Zones, R_Alerts, R_Display, R_Wifi, R_Battery, R_Activity, R_Updates, R_System,
   // detection
   R_Range, R_Fov, R_Sensitivity, R_Smoothing, R_Hold, R_Ghost, R_Clutter, R_ClutterSeconds, R_Still, R_Mirror, R_Distance, R_Steady, R_ClearMap,
   // distance check
@@ -54,7 +54,17 @@ enum RowId : uint8_t {
   R_RadarStatus, R_RadarErrors, R_Uptime, R_Memory, R_ShowRaw, R_Export, R_Restart, R_FactoryReset,
 };
 
-const char* const kSensitivityNames[] = {"Fast", "Normal", "Strict", "Strictest"};
+const char* const kSensitivityNames[] = {"Instant", "Fast", "Normal", "Strict", "Strictest"};
+const char* const kFilterLabels[] = {"Off", "Low", "Medium", "High", "Max", "Field", "Custom"};
+const char* const kFilterHelp[] = {
+    "Everything the radar reports, at once, reflections and all. Only range, angle and zones still apply.",
+    "People show quickly. Only echoes right behind someone are hidden.",
+    "A good balance for most places.",
+    "Fewer false people. New ones take half a second to show, and whatever stays put for a minute is hidden.",
+    "Only clear, steady movement. People take a second to show, and vanish when they stand still.",
+    "What your field calibration found.",
+    "Your own mix of the filters below.",
+};
 const char* const kSteadyNames[] = {"Off", "Normal", "Strong"};
 const char* const kLevelNames[] = {"Low", "Medium", "High"};
 const char* const kLedModeNames[] = {"Off", "Alert", "Status", "Solid"};
@@ -232,6 +242,7 @@ const char* Ui::title() const {
     case Page::System: return "System";
     case Page::Distance: return "Distance check";
     case Page::FieldCal: return "Field calibration";
+    case Page::Filtering: return "Filtering";
     default: return "";
   }
 }
@@ -285,7 +296,8 @@ int Ui::buildRows(const Status& st, Row* rows) const {
   switch (page_) {
     case Page::Menu: {
       add(Kind::Link, R_Detection, "Detection");
-      add(Kind::Link, R_FieldCal, "Field calibration", s.fieldMap.count() || s.steadyFilter ? "Set" : "");
+      add(Kind::Link, R_Filtering, "Filtering", kFilterLabels[(int)filterLevel(s)]);
+      add(Kind::Link, R_FieldCal, "Field calibration", s.fieldCalibrated ? "Done" : "");
       int zones = 0;
       for (const Zone& z : s.zones) zones += z.active() ? 1 : 0;
       snprintf(v, sizeof(v), zones ? "%d" : "None", zones);
@@ -310,23 +322,29 @@ int Ui::buildRows(const Status& st, Row* rows) const {
       add(Kind::Number, R_Range, "Range", v);
       snprintf(v, sizeof(v), "%u deg", s.fovDeg);
       add(Kind::Number, R_Fov, "Angle each side", v);
-      add(Kind::Choice, R_Sensitivity, "Sensitivity", kSensitivityNames[s.sensitivity % 4]);
       add(Kind::Choice, R_Smoothing, "Smoothing", kLevelNames[s.smoothing % 3]);
       snprintf(v, sizeof(v), "%.1f s", s.holdMs / 1000.0f);
       add(Kind::Number, R_Hold, "Hold time", v);
+      toggle(R_Mirror, "Swap left/right", s.mirror);
+      add(Kind::Link, R_Distance, "Distance check", s.distanceOffsetCm || s.distanceScale != 100 ? "Corrected" : "");
+      break;
+
+    case Page::Filtering: {
+      int level = (int)filterLevel(s);
+      add(Kind::Choice, R_FilterLevel, "Filter level", kFilterLabels[level]);
+      add(Kind::Text, R_FilterHelp, kFilterHelp[level]);
+      add(Kind::Choice, R_Sensitivity, "Sensitivity", kSensitivityNames[s.sensitivity % 5]);
+      add(Kind::Choice, R_Steady, "Steady filter", kSteadyNames[s.steadyFilter % 3]);
       toggle(R_Ghost, "Hide echoes", s.ghostFilter);
       toggle(R_Clutter, "Hide clutter", s.clutterFilter);
       snprintf(v, sizeof(v), "%u s", s.clutterSeconds);
       add(Kind::Number, R_ClutterSeconds, "Clutter after", v, s.clutterFilter);
       toggle(R_Still, "Count still targets", s.stillTargets);
-      toggle(R_Mirror, "Swap left/right", s.mirror);
-      add(Kind::Link, R_Distance, "Distance check", s.distanceOffsetCm || s.distanceScale != 100 ? "Corrected" : "");
-      add(Kind::Choice, R_Steady, "Steady filter", kSteadyNames[s.steadyFilter % 3]);
-      if (s.fieldMap.count()) {
-        snprintf(v, sizeof(v), "Forget %d learned spots", s.fieldMap.count());
-        add(Kind::Danger, R_ClearMap, v);
-      }
+      toggle(R_UseMap, "Ignore learned spots", s.useFieldMap && s.fieldMap.count(), s.fieldMap.count() > 0);
+      add(Kind::Link, R_FieldCal, "Field calibration", s.fieldCalibrated ? "Done" : "");
+      if (s.fieldCalibrated || s.fieldMap.count()) add(Kind::Danger, R_ClearMap, "Forget field calibration");
       break;
+    }
 
     case Page::Distance: {
       if (st.reportedCm > 0) {
@@ -477,7 +495,7 @@ int Ui::buildRows(const Status& st, Row* rows) const {
       add(Kind::Info, R_Uptime, "Running for", v);
       snprintf(v, sizeof(v), "%lu KB free", (unsigned long)st.freeHeapKb);
       add(Kind::Info, R_Memory, "Memory", v);
-      toggle(R_ShowRaw, "Show raw radar reports", showRaw_);
+      toggle(R_ShowRaw, "Show raw radar reports", s.showRaw);
       add(Kind::Button, R_Export, "Save settings to SD card");
       add(Kind::Button, R_Restart, "Restart");
       add(Kind::Danger, R_FactoryReset, "Reset all settings");
@@ -496,6 +514,7 @@ void Ui::activate(const Row& row, int delta, uint32_t nowMs) {
     // menu
     case R_Detection: openPage(Page::Detection); return;
     case R_FieldCal: openPage(Page::FieldCal); return;
+    case R_Filtering: openPage(Page::Filtering); return;
     case R_Zones: openPage(Page::Zones); return;
     case R_Alerts: openPage(Page::Alerts); return;
     case R_Display: openPage(Page::Display); return;
@@ -508,7 +527,7 @@ void Ui::activate(const Row& row, int delta, uint32_t nowMs) {
     // detection
     case R_Range: s.rangeCm = stepDistance(s.rangeCm, delta, s.useFeet, 100, 800); break;
     case R_Fov: s.fovDeg = (uint8_t)clampInt(s.fovDeg + 5 * delta, 20, 60); break;
-    case R_Sensitivity: s.sensitivity = (uint8_t)cycle(s.sensitivity, delta, 4); break;
+    case R_Sensitivity: s.sensitivity = (uint8_t)cycle(s.sensitivity, delta, 5); break;
     case R_Smoothing: s.smoothing = (uint8_t)cycle(s.smoothing, delta, 3); break;
     case R_Hold: s.holdMs = (uint16_t)clampInt((s.holdMs + 250) / 500 * 500 + 500 * delta, 0, 10000); break;
     case R_Ghost: s.ghostFilter = !s.ghostFilter; break;
@@ -517,7 +536,18 @@ void Ui::activate(const Row& row, int delta, uint32_t nowMs) {
     case R_Still: s.stillTargets = !s.stillTargets; break;
     case R_Mirror: s.mirror = !s.mirror; break;
     case R_Steady: s.steadyFilter = (uint8_t)cycle(s.steadyFilter, delta, 3); break;
-    case R_ClearMap: s.fieldMap = FieldMap(); break;
+    case R_ClearMap:
+      if (s.filter == FilterLevel::Field) setFilterLevel(s, FilterLevel::Medium);
+      s.fieldMap = FieldMap();
+      s.fieldCalibrated = false;
+      break;
+    case R_FilterLevel: {
+      FilterLevel now = filterLevel(s);
+      int levels = s.fieldCalibrated ? 6 : 5;
+      setFilterLevel(s, now == FilterLevel::Custom ? FilterLevel::Medium : (FilterLevel)cycle((int)now, delta, levels));
+      break;
+    }
+    case R_UseMap: s.useFieldMap = !s.useFieldMap; break;
     case R_Distance:
       distCount_ = 0;
       openPage(Page::Distance);
@@ -637,7 +667,7 @@ void Ui::activate(const Row& row, int delta, uint32_t nowMs) {
     case R_SdCheck: push(Action::CheckSdCard); return;
 
     // system
-    case R_ShowRaw: showRaw_ = !showRaw_; return;
+    case R_ShowRaw: s.showRaw = !s.showRaw; break;
     case R_Export: push(Action::ExportSettings); return;
     case R_Restart: confirm("Restart now?", nullptr, nullptr, "Restart", Action::Restart, false); return;
     case R_FactoryReset:
@@ -1258,7 +1288,7 @@ void Ui::fieldCalTap(bool right, uint32_t nowMs) {
       if (right && cal_->improved()) {
         cal_->apply(*s_);
         changed();
-        toast("Field calibration saved", nowMs);
+        toast("Saved as the Field filter level", nowMs);
       }
       openPage(Page::Menu);
       break;
@@ -1346,7 +1376,7 @@ void Ui::drawFieldCal(Canvas8& c) {
       }
       if (f.improved()) {
         const Settings& r = f.result();
-        snprintf(line, sizeof(line), "Sensitivity %s, steady filter %s", kSensitivityNames[r.sensitivity % 4],
+        snprintf(line, sizeof(line), "Sensitivity %s, steady filter %s", kSensitivityNames[r.sensitivity % 5],
                  kSteadyNames[r.steadyFilter % 3]);
         text(5, line, TextDim);
         snprintf(line, sizeof(line), "%d spots to ignore", r.fieldMap.count());
@@ -1425,16 +1455,9 @@ void Ui::draw(Canvas8& c, const Status& st, const view::Anim& anim, uint32_t now
         view::Info info = st.radar;
         info.noticeTitle = noticeTitle_;
         info.noticeLine = noticeLine_;
-        info.showRaw = showRaw_;
         drawRadar(c, info, anim);
       } else {
-        if (showRaw_) {
-          view::Info info = st.radar;
-          info.showRaw = true;
-          drawRadar(c, info, anim);
-        } else {
-          drawRadar(c, st.radar, anim);
-        }
+        drawRadar(c, st.radar, anim);
       }
       if (pressPart_ == Part::Gear) drawGear(c, kGearX, kGearY, kGearW, kGearH, true);
       // Remember where the dots are, for taps.

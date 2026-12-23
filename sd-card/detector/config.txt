@@ -14,37 +14,39 @@ range = 26.2 ft
 # (20-60; the radar sees 60 each way).
 field_of_view = 60
 
-# How sure it must be before someone shows up: fast, normal, strict or strictest.
-# fast reacts quickest; strictest ignores the most stray reflections.
-sensitivity = normal
-
 # How much people's movement is smoothed: low, medium or high.
 smoothing = medium
 
 # Seconds to keep showing someone after the radar loses them (0-10).
 hold_time = 1.5
 
-# Hide echoes: copies of a person that show up right behind them (on / off).
-# Turn it off if two people walking one behind the other show as one.
-ghost_filter = on
-
-# Hide spots that keep showing up in one place but never move around, like a fan
-# or a curtain (on / off), after clutter_seconds.
-clutter_filter = off
-clutter_seconds = 60
-
-# Count reports of things that aren't moving at all (on / off).
-still_targets = on
-
 # Swap left and right, if people show up on the wrong side (on / off).
 mirror = off
 
-# Only show someone new once they move smoothly, not in jumps: off, normal or strong.
-steady_filter = off
-
-# Spots where field calibration found false reports (off = none). Made by the detector:
-# Settings > Field calibration.
+# What field calibration found (off = not done): sensitivity and steady filter, and
+# the spots with false reports. Made by the detector: Settings > Field calibration.
+field_filter = off
 field_map = off
+
+# ---------------------------------------------------------------- filtering
+
+# How much to filter out: off, low, medium, high, max, field (what field calibration
+# found) or custom (remove the # from the lines below and set them yourself).
+filter = medium
+#   How sure it must be before someone shows: instant, fast, normal, strict, strictest.
+# sensitivity = normal
+#   Only show someone new once they move smoothly, not in jumps: off, normal, strong.
+# steady_filter = off
+#   Hide echoes: copies of a person right behind them (on / off).
+# ghost_filter = on
+#   Hide things that never move around, after clutter_seconds (on / off).
+# clutter_filter = off
+#   Count reports of things that aren't moving at all (on / off).
+# still_targets = on
+#   Ignore the spots field calibration found (on / off).
+# use_field_map = on
+# How long something must stay in one place to be hidden (10-600).
+clutter_seconds = 60
 
 # Correct the radar's distance if it reads too far or too near: centimeters added to
 # every reading (negative = nearer), after multiplying by distance_scale (%).
@@ -94,6 +96,9 @@ theme = green
 
 # Trails behind people (on / off).
 trails = on
+
+# Show the radar's unfiltered reports as small crosses (on / off).
+show_raw = off
 
 # Screen orientation: 1 = landscape, 3 = upside down.
 rotation = 1

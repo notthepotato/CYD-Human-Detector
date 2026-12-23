@@ -66,7 +66,6 @@ struct Info {
   int peopleCount = 0;
   RawReport raw[PersonTracker::kMaxRaw];
   int rawCount = 0;
-  bool showRaw = false;          // draw the radar's raw reports as small crosses
 
   const Settings* settings = nullptr;
   bool present = false;          // someone set off the alert (until the clear delay passes)

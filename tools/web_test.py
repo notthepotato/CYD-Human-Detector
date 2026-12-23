@@ -84,6 +84,14 @@ def main():
             time.sleep(0.5)
             assert settings()["clutter_filter"] == "on", "tapping a switch didn't change it"
 
+            page.select_option("select[data-k=filter]", "max")
+            page.wait_for_function("document.querySelector('select[data-k=sensitivity]').value=='strictest'", timeout=4000)
+            page.select_option("select[data-k=steady_filter]", "off")
+            page.wait_for_function("document.querySelector('select[data-k=filter]').value=='custom'", timeout=4000)
+            page.locator("select[data-k=filter]").scroll_into_view_if_needed()
+            page.select_option("select[data-k=filter]", "medium")
+            time.sleep(1)
+
             page.click("nav button[data-s=zones]")
             time.sleep(0.5)
             box = page.locator("#zcanvas").bounding_box()

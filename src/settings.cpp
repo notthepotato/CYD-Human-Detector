@@ -141,8 +141,9 @@ void formatString(const char* s, char* out, size_t outLen) {
   out[o] = '\0';
 }
 
-const char* const kSensitivity[] = {"fast", "normal", "strict", "strictest"};
+const char* const kSensitivity[] = {"instant", "fast", "normal", "strict", "strictest"};
 const char* const kSteady[] = {"off", "normal", "strong"};
+const char* const kFilterNames[kFilterLevels] = {"off", "low", "medium", "high", "max", "field", "custom"};
 const char* const kLevels[] = {"low", "medium", "high"};
 const char* const kLedModes[] = {"off", "alert", "status", "solid"};
 const char* const kWifiModes[] = {"off", "hotspot", "home"};
@@ -181,20 +182,23 @@ const KeyInfo kKeys[] = {
     {"range", "\n# Ignore anything farther than this (the radar sees about 26 ft / 8 m).\n", false},
     {"field_of_view", "\n# Ignore anything farther to the side than this many degrees from straight ahead\n"
                       "# (20-60; the radar sees 60 each way).\n", false},
-    {"sensitivity", "\n# How sure it must be before someone shows up: fast, normal, strict or strictest.\n"
-                    "# fast reacts quickest; strictest ignores the most stray reflections.\n", false},
     {"smoothing", "\n# How much people's movement is smoothed: low, medium or high.\n", false},
     {"hold_time", "\n# Seconds to keep showing someone after the radar loses them (0-10).\n", false},
-    {"ghost_filter", "\n# Hide echoes: copies of a person that show up right behind them (on / off).\n"
-                     "# Turn it off if two people walking one behind the other show as one.\n", false},
-    {"clutter_filter", "\n# Hide spots that keep showing up in one place but never move around, like a fan\n"
-                       "# or a curtain (on / off), after clutter_seconds.\n", false},
-    {"clutter_seconds", nullptr, false},
-    {"still_targets", "\n# Count reports of things that aren't moving at all (on / off).\n", false},
     {"mirror", "\n# Swap left and right, if people show up on the wrong side (on / off).\n", false},
-    {"steady_filter", "\n# Only show someone new once they move smoothly, not in jumps: off, normal or strong.\n", false},
-    {"field_map", "\n# Spots where field calibration found false reports (off = none). Made by the detector:\n"
-                  "# Settings > Field calibration.\n", false},
+    {"field_filter", "\n# What field calibration found (off = not done): sensitivity and steady filter, and\n"
+                     "# the spots with false reports. Made by the detector: Settings > Field calibration.\n", false},
+    {"field_map", nullptr, false},
+    {"filter", "\n# ---------------------------------------------------------------- filtering\n"
+               "\n"
+               "# How much to filter out: off, low, medium, high, max, field (what field calibration\n"
+               "# found) or custom (remove the # from the lines below and set them yourself).\n", false},
+    {"sensitivity", "#   How sure it must be before someone shows: instant, fast, normal, strict, strictest.\n", false},
+    {"steady_filter", "#   Only show someone new once they move smoothly, not in jumps: off, normal, strong.\n", false},
+    {"ghost_filter", "#   Hide echoes: copies of a person right behind them (on / off).\n", false},
+    {"clutter_filter", "#   Hide things that never move around, after clutter_seconds (on / off).\n", false},
+    {"still_targets", "#   Count reports of things that aren't moving at all (on / off).\n", false},
+    {"use_field_map", "#   Ignore the spots field calibration found (on / off).\n", false},
+    {"clutter_seconds", "# How long something must stay in one place to be hidden (10-600).\n", false},
     {"distance_offset", "\n# Correct the radar's distance if it reads too far or too near: centimeters added to\n"
                         "# every reading (negative = nearer), after multiplying by distance_scale (%).\n"
                         "# Easiest to set on the screen: Settings > Detection > Distance check.\n", false},
@@ -221,6 +225,7 @@ const KeyInfo kKeys[] = {
     {"dim_brightness", nullptr, false},
     {"theme", "\n# Radar color: green, blue or amber.\n", false},
     {"trails", "\n# Trails behind people (on / off).\n", false},
+    {"show_raw", "\n# Show the radar's unfiltered reports as small crosses (on / off).\n", false},
     {"rotation", "\n# Screen orientation: 1 = landscape, 3 = upside down.\n", false},
     {"invert_colors", "\n# Colors look like a photo negative? Some boards need this on.\n", false},
     {"wifi", "\n# ---------------------------------------------------------------- Wi-Fi\n"
@@ -255,6 +260,17 @@ const KeyInfo kKeys[] = {
     {"zone3", nullptr, false},
     {"zone4", nullptr, false},
 };
+
+// The filters a level sets. config.txt has them commented out unless the level is custom, so that
+// changing just "filter = ..." there works.
+bool setByLevel(const char* key) {
+  static const char* const kSet[] = {"sensitivity", "steady_filter", "ghost_filter", "clutter_filter", "still_targets",
+                                     "use_field_map"};
+  for (const char* k : kSet) {
+    if (!strcmp(key, k)) return true;
+  }
+  return false;
+}
 constexpr int kKeyCount = sizeof(kKeys) / sizeof(kKeys[0]);
 
 const KeyInfo* findKey(const char* key) {
@@ -393,6 +409,42 @@ uint32_t ledColorRgb(int index) { return kLedRgb[(unsigned)index % kLedColors]; 
 const char* ledColorName(int index) { return kLedNames[(unsigned)index % kLedColors]; }
 const char* themeName(int index) { return kThemeNames[(unsigned)index % kThemes]; }
 
+const char* filterLevelName(FilterLevel level) { return kFilterNames[(int)level % kFilterLevels]; }
+
+bool setFilterLevel(Settings& s, FilterLevel level) {
+  struct Set {
+    uint8_t sensitivity, steady;
+    bool ghost, clutter, still, map;
+  };
+  static const Set kSets[] = {
+      {0, 0, false, false, true, false},  // off: everything the radar reports, at once
+      {1, 0, true, false, true, true},    // low
+      {2, 0, true, false, true, true},    // medium
+      {3, 1, true, true, true, true},     // high
+      {4, 2, true, true, false, true},    // max
+  };
+  if (level == FilterLevel::Field && !s.fieldCalibrated) return false;
+  if (level != FilterLevel::Custom) {
+    Set f = level == FilterLevel::Field ? Set{s.fieldSensitivity, s.fieldSteady, true, false, true, true} : kSets[(int)level];
+    s.sensitivity = f.sensitivity;
+    s.steadyFilter = f.steady;
+    s.ghostFilter = f.ghost;
+    s.clutterFilter = f.clutter;
+    s.stillTargets = f.still;
+    s.useFieldMap = f.map;
+  }
+  s.filter = level;
+  return true;
+}
+
+FilterLevel filterLevel(const Settings& s) {
+  Settings t = s;
+  if (s.filter == FilterLevel::Custom || !setFilterLevel(t, s.filter)) return FilterLevel::Custom;
+  bool same = t.sensitivity == s.sensitivity && t.steadyFilter == s.steadyFilter && t.ghostFilter == s.ghostFilter &&
+              t.clutterFilter == s.clutterFilter && t.stillTargets == s.stillTargets && t.useFieldMap == s.useFieldMap;
+  return same ? s.filter : FilterLevel::Custom;
+}
+
 int FieldMap::cellAt(float x, float y) {
   int ring = (int)(sqrtf(x * x + y * y) / 500.0f);
   if (ring >= kRings || y < 0) return -1;
@@ -469,7 +521,9 @@ ConfigLine applySetting(const char* key, const char* value, Settings& s, char* w
     if (!parseLong(value, 20, 60, n)) return fail(why, whyLen, "field_of_view: 20 to 60 degrees");
     s.fovDeg = (uint8_t)n;
   } else if (equalsNoCase(key, "sensitivity")) {
-    if ((choice = pick(value, kSensitivity, 4)) < 0) return fail(why, whyLen, "sensitivity: fast, normal, strict or strictest");
+    if ((choice = pick(value, kSensitivity, 5)) < 0) {
+      return fail(why, whyLen, "sensitivity: instant, fast, normal, strict or strictest");
+    };
     s.sensitivity = (uint8_t)choice;
   } else if (equalsNoCase(key, "smoothing")) {
     if ((choice = pick(value, kLevels, 3)) < 0) return fail(why, whyLen, "smoothing: low, medium or high");
@@ -492,6 +546,35 @@ ConfigLine applySetting(const char* key, const char* value, Settings& s, char* w
   } else if (equalsNoCase(key, "mirror")) {
     if (!parseOnOff(value, on)) return fail(why, whyLen, "mirror: on or off");
     s.mirror = on;
+  } else if (equalsNoCase(key, "filter")) {
+    if ((choice = pick(value, kFilterNames, kFilterLevels)) < 0) {
+      return fail(why, whyLen, "filter: off, low, medium, high, max, field or custom");
+    }
+    if (!setFilterLevel(s, (FilterLevel)choice)) return fail(why, whyLen, "filter = field needs a field calibration first");
+  } else if (equalsNoCase(key, "field_filter")) {
+    if (equalsNoCase(value, "off")) {
+      s.fieldCalibrated = false;
+    } else {
+      char buf[32];
+      copyText(buf, sizeof(buf), value);
+      char* comma = strchr(buf, ',');
+      int sens = -1, steady = -1;
+      if (comma) {
+        *comma = '\0';
+        sens = pick(trim(buf), kSensitivity, 5);
+        steady = pick(trim(comma + 1), kSteady, 3);
+      }
+      if (sens < 0 || steady < 0) return fail(why, whyLen, "field_filter: off, or e.g. strict, normal");
+      s.fieldCalibrated = true;
+      s.fieldSensitivity = (uint8_t)sens;
+      s.fieldSteady = (uint8_t)steady;
+    }
+  } else if (equalsNoCase(key, "use_field_map")) {
+    if (!parseOnOff(value, on)) return fail(why, whyLen, "use_field_map: on or off");
+    s.useFieldMap = on;
+  } else if (equalsNoCase(key, "show_raw")) {
+    if (!parseOnOff(value, on)) return fail(why, whyLen, "show_raw: on or off");
+    s.showRaw = on;
   } else if (equalsNoCase(key, "steady_filter")) {
     if ((choice = pick(value, kSteady, 3)) < 0) return fail(why, whyLen, "steady_filter: off, normal or strong");
     s.steadyFilter = (uint8_t)choice;
@@ -640,7 +723,7 @@ bool formatSetting(const char* key, const Settings& s, char* out, size_t outLen)
   } else if (!strcmp(key, "field_of_view")) {
     snprintf(out, outLen, "%u", s.fovDeg);
   } else if (!strcmp(key, "sensitivity")) {
-    copyText(out, outLen, kSensitivity[s.sensitivity % 4]);
+    copyText(out, outLen, kSensitivity[s.sensitivity % 5]);
   } else if (!strcmp(key, "smoothing")) {
     copyText(out, outLen, kLevels[s.smoothing % 3]);
   } else if (!strcmp(key, "hold_time")) {
@@ -655,6 +738,18 @@ bool formatSetting(const char* key, const Settings& s, char* out, size_t outLen)
     onOff(s.stillTargets);
   } else if (!strcmp(key, "mirror")) {
     onOff(s.mirror);
+  } else if (!strcmp(key, "filter")) {
+    copyText(out, outLen, filterLevelName(filterLevel(s)));
+  } else if (!strcmp(key, "field_filter")) {
+    if (s.fieldCalibrated) {
+      snprintf(out, outLen, "%s, %s", kSensitivity[s.fieldSensitivity % 5], kSteady[s.fieldSteady % 3]);
+    } else {
+      copyText(out, outLen, "off");
+    }
+  } else if (!strcmp(key, "use_field_map")) {
+    onOff(s.useFieldMap);
+  } else if (!strcmp(key, "show_raw")) {
+    onOff(s.showRaw);
   } else if (!strcmp(key, "steady_filter")) {
     copyText(out, outLen, kSteady[s.steadyFilter % 3]);
   } else if (!strcmp(key, "field_map")) {
@@ -747,11 +842,13 @@ size_t formatSettings(const Settings& s, uint8_t flags, char* out, size_t outLen
         "# too. To change something on a computer: edit, save, put the card back and restart the\n"
         "# board (RST button, or unplug it). Lines starting with # are ignored.\n\n");
   }
+  const bool custom = filterLevel(s) == FilterLevel::Custom;
   for (const KeyInfo& k : kKeys) {
     if (k.secret && !(flags & kFormatSecrets)) continue;
     if ((flags & kFormatComments) && k.comment) add(k.comment);
     char value[96];
     formatSetting(k.key, s, value, sizeof(value));
+    if ((flags & kFormatComments) && !custom && setByLevel(k.key)) add("# ");
     add(k.key);
     add(" = ");
     add(value);

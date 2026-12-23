@@ -28,9 +28,10 @@ TrackerConfig trackerConfigFrom(const Settings& s) {
   c.rangeMm = s.rangeCm * 10.0f;
   c.fovRad = s.fovDeg * kDegToRad;
   switch (s.sensitivity) {
-    case 0: c.confirmHits = 2; c.confirmWindow = 3; break;   // fast
-    case 2: c.confirmHits = 5; c.confirmWindow = 7; break;   // strict
-    case 3: c.confirmHits = 9; c.confirmWindow = 12; break;  // strictest
+    case 0: c.confirmHits = 1; c.confirmWindow = 1; break;   // instant
+    case 1: c.confirmHits = 2; c.confirmWindow = 3; break;   // fast
+    case 3: c.confirmHits = 5; c.confirmWindow = 7; break;   // strict
+    case 4: c.confirmHits = 9; c.confirmWindow = 12; break;  // strictest
     default: c.confirmHits = 3; c.confirmWindow = 5; break;  // normal
   }
   switch (s.smoothing) {
@@ -45,7 +46,8 @@ TrackerConfig trackerConfigFrom(const Settings& s) {
   c.stillTargets = s.stillTargets;
   memcpy(c.zones, s.zones, sizeof(c.zones));
   c.maxJitterMm = s.steadyFilter == 0 ? 0.0f : (s.steadyFilter == 1 ? 400.0f : 250.0f);
-  c.map = s.mirror ? s.fieldMap.mirrored() : s.fieldMap;
+  c.mergeDuplicates = s.sensitivity != 0;
+  if (s.useFieldMap) c.map = s.mirror ? s.fieldMap.mirrored() : s.fieldMap;
   return c;
 }
 
@@ -150,7 +152,7 @@ void PersonTracker::promote(Slot& s, uint32_t nowMs, const TrackerConfig& cfg) {
     return;
   }
   for (const Slot& c : slots_) {  // the radar reporting one person twice
-    if (&c != &s && c.state == State::Confirmed && hypot2(c.x - s.x, c.y - s.y) < kDuplicateMm) {
+    if (cfg.mergeDuplicates && &c != &s && c.state == State::Confirmed && hypot2(c.x - s.x, c.y - s.y) < kDuplicateMm) {
       s.state = State::Ghost;
       s.clearRun = 0;
       return;
@@ -351,7 +353,7 @@ void PersonTracker::update(const Detection* dets, int count, uint32_t nowMs, con
 
   // 7. Two people where the radar is really reporting one: keep the one seen first.
   for (Slot& a : slots_) {
-    if (a.state != State::Confirmed || a.misses) continue;
+    if (!cfg.mergeDuplicates || a.state != State::Confirmed || a.misses) continue;
     for (Slot& b : slots_) {
       if (&a == &b || b.state != State::Confirmed || b.misses) continue;
       if (hypot2(a.x - b.x, a.y - b.y) < 250.0f && b.confirmedMs > a.confirmedMs) b = Slot();

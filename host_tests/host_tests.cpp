@@ -202,7 +202,10 @@ static void testSettings() {
     a.rangeCm = 650;
     a.alertCm = 427;
     a.holdMs = 2250;
-    a.sensitivity = 2;
+    a.sensitivity = 3;
+    a.showRaw = true;
+    a.fieldCalibrated = true;
+    a.fieldSensitivity = 4;
     a.smoothing = 0;
     a.clutterFilter = true;
     a.ledMode = LedMode::Solid;
@@ -273,7 +276,7 @@ static void testSettings() {
   CHECK(line("alert_distance = 250 cm", s) == ConfigLine::Applied && s.alertCm == 250);
   CHECK(line("field_of_view = 45", s) == ConfigLine::Applied && s.fovDeg == 45);
   CHECK(line("field_of_view = 70", s) == ConfigLine::Error);
-  CHECK(line("sensitivity = Strict", s) == ConfigLine::Applied && s.sensitivity == 2);
+  CHECK(line("sensitivity = Strict", s) == ConfigLine::Applied && s.sensitivity == 3);
   CHECK(line("sensitivity = most", s) == ConfigLine::Error);
   CHECK(line("hold_time = 0.25", s) == ConfigLine::Applied && s.holdMs == 250);
   CHECK(line("hold_time = 11", s) == ConfigLine::Error);
@@ -405,13 +408,13 @@ static void testTrackerBasics() {
 
   // Fast sensitivity shows them after 2 reports; strict after 5.
   Settings fast;
-  fast.sensitivity = 0;
+  fast.sensitivity = 1;
   Sim f(fast);
   f.step({{0, 2000}});
   f.step({{0, 2000}});
   CHECK(f.count() == 1);
   Settings strict;
-  strict.sensitivity = 2;
+  strict.sensitivity = 3;
   Sim st(strict);
   for (int i = 0; i < 4; i++) st.step({{0, 2000}});
   CHECK(st.count() == 0);
@@ -895,6 +898,7 @@ static void testFieldCalibration() {
     CHECK(cal.after().seen > 0.85f);
     Settings tuned = s;
     cal.apply(tuned);
+    CHECK(filterLevel(tuned) == FilterLevel::Field);
     CHECK(tuned.fieldMap.count() < 25);  // walls drifting past don't make a map
     // The proof: a walk it has never seen.
     float before = shownShare(s, Field(77, true, false, false), 3000);
@@ -999,7 +1003,68 @@ static void testFieldCalibration() {
   CHECK(line("field_map = 12", m) == ConfigLine::Error && line("field_map = off", m) == ConfigLine::Applied);
 }
 
+static void testFilterLevels() {
+  using L = FilterLevel;
+  Settings s;
+  CHECK(filterLevel(s) == L::Medium);  // a new detector's filters are exactly Medium
+  // Each level from off to max takes at least as long to show someone, and is named as picked.
+  int lastHits = 0;
+  for (L level : {L::Off, L::Low, L::Medium, L::High, L::Max}) {
+    CHECK(setFilterLevel(s, level) && filterLevel(s) == level);
+    TrackerConfig c = trackerConfigFrom(s);
+    CHECK(c.confirmHits > lastHits);
+    lastHits = c.confirmHits;
+  }
+  CHECK(!setFilterLevel(s, L::Field) && filterLevel(s) == L::Max);  // no field calibration yet
+  CHECK(line("filter = field", s) == ConfigLine::Error && line("filter = most", s) == ConfigLine::Error);
+  CHECK(line("filter = high", s) == ConfigLine::Applied && s.sensitivity == 3 && s.clutterFilter);
+  CHECK(line("clutter_filter = off", s) == ConfigLine::Applied && filterLevel(s) == L::Custom);
+  CHECK(line("clutter_filter = on", s) == ConfigLine::Applied && filterLevel(s) == L::High);
+  // Field stays its own level even when it's the same as another one.
+  CHECK(line("field_filter = normal, off", s) == ConfigLine::Applied && line("filter = field", s) == ConfigLine::Applied);
+  CHECK(filterLevel(s) == L::Field);
+
+  // config.txt: changing only the filter line works, and so does a custom mix.
+  static char text[8192];
+  char why[80];
+  int errLine;
+  for (int custom = 0; custom < 2; custom++) {
+    Settings a;
+    setFilterLevel(a, L::Low);
+    if (custom) a.steadyFilter = 2;
+    formatSettings(a, kFormatComments, text, sizeof(text));
+    CHECK(!!strstr(text, "\nsensitivity = fast") == !!custom && !!strstr(text, "# sensitivity = fast") == !custom);
+    Settings b;
+    CHECK(applyConfigText(text, b, &errLine, why, sizeof(why)) == 0);
+    CHECK(filterLevel(b) == (custom ? L::Custom : L::Low) && b.sensitivity == 1 && b.steadyFilter == a.steadyFilter);
+    if (!custom) {
+      std::string edited = text;
+      edited.replace(edited.find("filter = low"), 12, "filter = max");
+      CHECK(applyConfigText(edited.c_str(), b, &errLine, why, sizeof(why)) == 0 && filterLevel(b) == L::Max && b.sensitivity == 4);
+    }
+  }
+
+  // Off: a single report shows at once, the same spot twice is two dots, and the learned map is ignored.
+  setFilterLevel(s, L::Off);
+  s.fieldMap.set(FieldMap::cellAt(0, 2700));
+  Sim off(s);
+  off.step({{0, 2700}, {150, 2700}});
+  CHECK(off.count() == 2);
+  // Every level still shows a person walking normally, and Off to Max shows fewer and fewer false ones.
+  float last = 1.1f;
+  for (L level : {L::Off, L::Low, L::Medium, L::High, L::Max}) {
+    Settings a;
+    setFilterLevel(a, level);
+    float wrong = shownShare(a, Field(90, true, false, false), 3000), seen = shownShare(a, Field(91, false, false, true), 2000);
+    printf("  filter %-6s: false people %.0f%% of the time, person seen %.0f%%\n", filterLevelName(level), wrong * 100, seen * 100);
+    CHECK(wrong < last && seen > 0.9f);
+    last = wrong;
+  }
+  CHECK(last < 0.1f);
+}
+
 int main() {
+  testFilterLevels();
   testFieldCalibration();
   testDistance();
   testProtocol();

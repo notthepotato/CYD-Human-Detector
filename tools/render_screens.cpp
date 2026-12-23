@@ -70,7 +70,7 @@ struct Scene {
 
   Scene() {
     ui.begin(&settings);
-    status.version = "2.2.0";
+    status.version = "2.3.0";
     status.built = "2026-12-23 21:05 UTC";
     status.radar.settings = &settings;
     status.radar.radarConnected = true;
@@ -246,6 +246,10 @@ int main(int argc, char** argv) {
     s.shot("settings-menu");
     s.ui.openPage(ui::Ui::Page::Detection);
     s.shot("settings-detection");
+    setFilterLevel(s.settings, FilterLevel::High);
+    s.ui.openPage(ui::Ui::Page::Filtering);
+    s.shot("settings-filtering");
+    setFilterLevel(s.settings, FilterLevel::Medium);
     s.settings.distanceOffsetCm = -61;
     s.status.reportedCm = 213;
     s.ui.openPage(ui::Ui::Page::Distance);
@@ -281,7 +285,7 @@ int main(int argc, char** argv) {
 
     s.status.sdCard = true;
     s.status.sdUpdateFound = true;
-    snprintf(s.status.sdUpdateVersion, sizeof(s.status.sdUpdateVersion), "2.3.0");
+    snprintf(s.status.sdUpdateVersion, sizeof(s.status.sdUpdateVersion), "2.4.0");
     s.ui.openPage(ui::Ui::Page::Updates);
     s.shot("settings-updates");
 
@@ -350,7 +354,7 @@ int main(int argc, char** argv) {
         {"Wi-Fi: joining Home...", view::Tone::Dim},
         {"Updated from 2.0.0", view::Tone::Good},
     };
-    view::drawSplash(gCanvas, "2.2.0", lines, 3);
+    view::drawSplash(gCanvas, "2.3.0", lines, 3);
     save("splash");
   }
   printf("done\n");

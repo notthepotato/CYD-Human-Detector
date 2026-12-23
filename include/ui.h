@@ -98,7 +98,6 @@ class Ui {
   // A short notice over the radar fan.
   void notice(const char* title, const char* line, uint32_t nowMs);
 
-  bool showRaw() const { return showRaw_; }
   // Something happened worth keeping the screen awake for.
   uint32_t lastTouchMs() const { return lastTouchMs_; }
 
@@ -119,6 +118,7 @@ class Ui {
     Calibrate,
     Distance,
     FieldCal,
+    Filtering,
   };
   void openPage(Page page);
   Page page() const { return page_; }
@@ -212,7 +212,6 @@ class Ui {
 
   Action queue_[8];
   int queueLen_ = 0;
-  bool showRaw_ = false;
 
   // zones page
   enum class ZoneMode : uint8_t { Idle, FirstCorner, SecondCorner } zoneMode_ = ZoneMode::Idle;

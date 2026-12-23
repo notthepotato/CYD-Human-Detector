@@ -317,7 +317,14 @@ void drawStatusText(Canvas8& c, const Info& info) {
     smallRight(c, line, right, y, info.batteryPercent <= 15 ? Red : AccentDim);
     y += 10;
   }
-  if (info.clock[0]) smallRight(c, info.clock, right, y, TextDim);
+  if (info.clock[0]) {
+    smallRight(c, info.clock, right, y, TextDim);
+    y += 10;
+  }
+  FilterLevel level = filterLevel(*info.settings);
+  snprintf(line, sizeof(line), "FILTER %s", filterLevelName(level));
+  for (char* p = line; *p; p++) *p = *p >= 'a' && *p <= 'z' ? (char)(*p - 32) : *p;
+  smallRight(c, line, right, y, level == FilterLevel::Off ? Amber : AccentDim);
 }
 
 void drawPeopleList(Canvas8& c, const Info& info) {
@@ -650,7 +657,7 @@ void drawRadar(Canvas8& c, const Info& info, const Anim& anim) {
   float pingR = -100;
   if (live) {
     drawPing(c, anim.nowMs, pingR);
-    if (info.showRaw) drawRaw(c, info);
+    if (s.showRaw) drawRaw(c, info);
     // Trails under every dot.
     if (s.trails) {
       for (const TrackAnim::Dot& d : anim.tracks.dots) {

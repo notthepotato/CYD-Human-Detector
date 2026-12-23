@@ -42,6 +42,7 @@ struct TrackerConfig {
   uint32_t clutterMs = 60000;
   bool stillTargets = true;
   Zone zones[kMaxZones];
+  bool mergeDuplicates = true;  // the radar reporting one person twice
   float maxJitterMm = 0;      // a new track must be steadier than this to show (0 = off)
   FieldMap map;               // mirrored like the reports
 };

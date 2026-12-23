@@ -22,7 +22,7 @@ START = time.time()
 SETTINGS = {
     "units": "ft", "range": "26.2 ft", "field_of_view": "60", "sensitivity": "normal", "smoothing": "medium",
     "hold_time": "1.5", "ghost_filter": "on", "clutter_filter": "off", "clutter_seconds": "60",
-    "still_targets": "on", "mirror": "off", "steady_filter": "off", "field_map": "0" * 40 + "00060006", "distance_offset": "0", "distance_scale": "100", "alert_distance": "15 ft", "clear_seconds": "3", "beeps": "2",
+    "still_targets": "on", "mirror": "off", "steady_filter": "off", "filter": "medium", "field_filter": "strict, normal", "use_field_map": "on", "show_raw": "off", "field_map": "0" * 40 + "00060006", "distance_offset": "0", "distance_scale": "100", "alert_distance": "15 ft", "clear_seconds": "3", "beeps": "2",
     "beep_hz": "2600", "volume": "high", "led": "alert", "led_color": "red", "led_brightness": "100",
     "led_invert": "off", "log": "on", "brightness": "100", "dim_after": "0", "dim_brightness": "10",
     "theme": "green", "trails": "on", "rotation": "1", "invert_colors": "off", "wifi": "hotspot",
@@ -31,6 +31,12 @@ SETTINGS = {
     "zone3": "off", "zone4": "off",
 }
 SECRETS = {"wifi_password": "", "web_password": "", "hotspot_password": "k7mvq2xa"}
+FILTER_KEYS = ("sensitivity", "steady_filter", "ghost_filter", "clutter_filter", "still_targets", "use_field_map")
+LEVELS = {
+    "off": ("instant", "off", "off", "off", "on", "off"), "low": ("fast", "off", "on", "off", "on", "on"),
+    "medium": ("normal", "off", "on", "off", "on", "on"), "high": ("strict", "normal", "on", "on", "on", "on"),
+    "max": ("strictest", "strong", "on", "on", "off", "on"), "field": ("strict", "normal", "on", "off", "on", "on"),
+}
 TIMEZONES = ["pacific", "mountain", "arizona", "central", "eastern", "alaska", "hawaii", "atlantic", "uk",
              "central-europe", "india", "japan", "australia-east", "utc"]
 WIFI = {"state": "hotspot", "ip": "", "joining_since": 0}
@@ -58,7 +64,7 @@ def status():
             WIFI.update(state="connected", ip="192.168.1.57")
             w = dict(WIFI)
     return {
-        "version": "2.2.0", "built": "2026-12-23 21:05 UTC", "board": "ESP32-2432S028R",
+        "version": "2.3.0", "built": "2026-12-23 21:05 UTC", "board": "ESP32-2432S028R",
         "uptime": int(time.time() - START) + 3600, "heap": 142, "time": time.strftime("%Y-%m-%d %H:%M:%S"),
         "radar": {"ok": True, "rate": 10.0, "frames": 12345, "bad": 0, "drops": 0},
         "wifi": {"mode": SETTINGS["wifi"], "state": w["state"], "ssid": SETTINGS["wifi_ssid"], "ip": w["ip"],
@@ -169,6 +175,10 @@ class Handler(BaseHTTPRequestHandler):
                 elif k in SETTINGS:
                     with lock:
                         SETTINGS[k] = v
+                        if k == "filter" and v in LEVELS:
+                            SETTINGS.update(zip(FILTER_KEYS, LEVELS[v]))
+                        elif k in FILTER_KEYS:
+                            SETTINGS["filter"] = "custom"
                 else:
                     errors[k] = "unknown setting"
             self.send(400 if errors else 200, {"ok": not errors, "saved": 1, "errors": errors})

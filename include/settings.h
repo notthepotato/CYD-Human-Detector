@@ -34,6 +34,13 @@ struct FieldMap {
   FieldMap mirrored() const;  // left and right swapped
 };
 
+// How much gets filtered out, like the modes on a car radar detector. Each level is a set of the
+// individual filters; changing one of those by hand makes it Custom. Field = what the field
+// calibration found.
+enum class FilterLevel : uint8_t { Off, Low, Medium, High, Max, Field, Custom };
+constexpr int kFilterLevels = 7;
+const char* filterLevelName(FilterLevel level);  // "off", "low", ...
+
 enum class WifiMode : uint8_t { Off, Hotspot, Home };
 enum class LedMode : uint8_t { Off, Alert, Status, Solid };
 
@@ -48,7 +55,8 @@ struct Settings {
   // Detection
   uint16_t rangeCm = 800;       // ignore anything farther (100..800)
   uint8_t fovDeg = 60;          // ignore anything wider than this, each side of center (20..60)
-  uint8_t sensitivity = 1;      // 0 fast, 1 normal, 2 strict, 3 strictest: how many reports before someone shows
+  FilterLevel filter = FilterLevel::Medium;  // the level last picked: see filterLevel()
+  uint8_t sensitivity = 2;      // 0 instant, 1 fast, 2 normal, 3 strict, 4 strictest: reports before someone shows
   uint8_t smoothing = 1;        // 0 low, 1 medium, 2 high
   uint16_t holdMs = 1500;       // keep a person after the radar loses them (0..10000)
   bool ghostFilter = true;      // hide echoes right behind a person
@@ -58,6 +66,9 @@ struct Settings {
   bool mirror = false;          // swap left and right (depends on how the radar is mounted)
 
   uint8_t steadyFilter = 0;     // 0 off, 1 normal, 2 strong: new people must move smoothly to show
+  bool useFieldMap = true;
+  bool fieldCalibrated = false; // field calibration found these:
+  uint8_t fieldSensitivity = 2, fieldSteady = 0;
   FieldMap fieldMap;            // from field calibration, as the radar sees it (before mirror)
   int16_t distanceOffsetCm = 0;    // correction for the radar's own distance error (-300..300)
   uint8_t distanceScale = 100;     // ... in % (60..140): real = reported x scale + offset
@@ -82,6 +93,7 @@ struct Settings {
   uint8_t dimBrightness = 10;   // 1..100 %
   uint8_t theme = 0;
   bool trails = true;
+  bool showRaw = false;         // show the radar's unfiltered reports as crosses
   bool invertColors = false;    // for boards whose screen shows inverted colors
 
   // Wi-Fi
@@ -102,6 +114,11 @@ struct Settings {
 
   bool hasAlertZones() const;
 };
+
+// The level the filters are at now: the one picked, or Custom if any of its filters was changed.
+FilterLevel filterLevel(const Settings& settings);
+// Sets the filters to a level. False for Field without a field calibration. Custom changes nothing.
+bool setFilterLevel(Settings& settings, FilterLevel level);
 
 enum class ConfigLine { Blank, Applied, Error };
 
