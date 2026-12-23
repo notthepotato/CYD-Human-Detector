@@ -1,0 +1,77 @@
+#include "calibration.h"
+
+#include <math.h>
+
+bool solveTouchCal(const float rx[kCalPoints], const float ry[kCalPoints], const float sxs[kCalPoints],
+                   const float sys[kCalPoints], TouchCal& out) {
+  // Solve [rx ry 1] * [a b c]^T = X for the three points (Cramer's rule), same for Y.
+  float det = rx[0] * (ry[1] - ry[2]) - ry[0] * (rx[1] - rx[2]) + (rx[1] * ry[2] - rx[2] * ry[1]);
+  if (fabsf(det) < 1000.0f) return false;  // the taps were (nearly) on one line or one spot
+  auto solve = [&](const float* s, float& p, float& q, float& r) {
+    float s0 = s[0], s1 = s[1], s2 = s[2];
+    p = (s0 * (ry[1] - ry[2]) - ry[0] * (s1 - s2) + (s1 * ry[2] - s2 * ry[1])) / det;
+    q = (rx[0] * (s1 - s2) - s0 * (rx[1] - rx[2]) + (rx[1] * s2 - rx[2] * s1)) / det;
+    r = (rx[0] * (ry[1] * s2 - ry[2] * s1) - ry[0] * (rx[1] * s2 - rx[2] * s1) + s0 * (rx[1] * ry[2] - rx[2] * ry[1])) / det;
+  };
+  TouchCal cal;
+  solve(sxs, cal.a, cal.b, cal.c);
+  solve(sys, cal.d, cal.e, cal.f);
+  if (!touchCalLooksSane(cal)) return false;
+  out = cal;
+  return true;
+}
+
+void calTarget(int i, uint8_t rotation, int& screenX, int& screenY, float& landscapeX, float& landscapeY) {
+  screenX = kCalX[i];
+  screenY = kCalY[i];
+  landscapeX = rotation == 3 ? 319.0f - screenX : (float)screenX;
+  landscapeY = rotation == 3 ? 239.0f - screenY : (float)screenY;
+}
+
+void touchToScreen(const TouchCal& cal, float rawX, float rawY, uint8_t rotation, int& x, int& y) {
+  float sx = cal.a * rawX + cal.b * rawY + cal.c;
+  float sy = cal.d * rawX + cal.e * rawY + cal.f;
+  if (rotation == 3) {
+    sx = 319.0f - sx;
+    sy = 239.0f - sy;
+  }
+  x = (int)lroundf(sx);
+  y = (int)lroundf(sy);
+  if (x < 0) x = 0;
+  if (x > 319) x = 319;
+  if (y < 0) y = 0;
+  if (y > 239) y = 239;
+}
+
+bool touchCalLooksSane(const TouchCal& c) {
+  const float v[6] = {c.a, c.b, c.c, c.d, c.e, c.f};
+  for (float f : v) {
+    if (!isfinite(f)) return false;
+  }
+  // The 12-bit raw range (~3500 counts) must span roughly the screen: 320 or 240 pixels, so the
+  // scale on each screen axis is about 0.03 .. 0.3 pixels per count.
+  float sx = sqrtf(c.a * c.a + c.b * c.b), sy = sqrtf(c.d * c.d + c.e * c.e);
+  return sx > 0.02f && sx < 0.4f && sy > 0.02f && sy < 0.4f && fabsf(c.c) < 2000 && fabsf(c.f) < 2000;
+}
+
+float batteryVolts(uint32_t pinMv, uint16_t divider100, int16_t offsetMv) {
+  float v = pinMv * (divider100 / 100.0f) + offsetMv;
+  return v > 0 ? v / 1000.0f : 0.0f;
+}
+
+int batteryPercent(float volts) {
+  static const float kCurve[][2] = {
+      {3.30f, 0},  {3.50f, 5},  {3.60f, 10}, {3.70f, 25}, {3.75f, 38}, {3.80f, 50},
+      {3.85f, 60}, {3.90f, 70}, {3.95f, 77}, {4.00f, 83}, {4.10f, 93}, {4.18f, 100},
+  };
+  constexpr int n = sizeof(kCurve) / sizeof(kCurve[0]);
+  if (volts <= kCurve[0][0]) return 0;
+  if (volts >= kCurve[n - 1][0]) return 100;
+  for (int i = 1; i < n; i++) {
+    if (volts <= kCurve[i][0]) {
+      float t = (volts - kCurve[i - 1][0]) / (kCurve[i][0] - kCurve[i - 1][0]);
+      return (int)lroundf(kCurve[i - 1][1] + t * (kCurve[i][1] - kCurve[i - 1][1]));
+    }
+  }
+  return 100;
+}

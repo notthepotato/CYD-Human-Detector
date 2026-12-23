@@ -1,0 +1,459 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#08121a">
+<link rel="icon" href="data:,">
+<title>Human Detector</title>
+<style>
+:root{--bg:#08121a;--panel:#14242e;--panel2:#1b3140;--line:#25404f;--grid:#3e505c;--text:#e2eaec;--dim:#8a9ca6;--accent:#4ae854;--accent2:#2ca03c;--red:#ff3028;--amber:#ffb020;--blue:#5a96ff}
+*{box-sizing:border-box}
+html,body{margin:0;background:var(--bg);color:var(--text);font:16px/1.4 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;-webkit-text-size-adjust:100%}
+body{padding-bottom:calc(70px + env(safe-area-inset-bottom))}
+header{position:sticky;top:0;z-index:5;background:rgba(8,18,26,.92);backdrop-filter:blur(8px);border-bottom:1px solid var(--line);padding:10px 16px calc(10px) ;padding-top:calc(10px + env(safe-area-inset-top));display:flex;align-items:center;gap:12px}
+header h1{font-size:18px;margin:0;flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+header small{display:block;font-weight:400;color:var(--dim);font-size:12px}
+.pill{border-radius:8px;padding:6px 12px;font-weight:700;font-size:15px;background:var(--accent);color:#06280a;min-width:84px;text-align:center}
+.pill.alert{background:#c4121c;color:#fff}.pill.off{background:var(--amber);color:#2a1a00}
+nav{position:fixed;bottom:0;left:0;right:0;z-index:5;display:flex;background:var(--panel);border-top:1px solid var(--line);padding-bottom:env(safe-area-inset-bottom)}
+nav button{flex:1;background:none;border:0;color:var(--dim);font:inherit;font-size:12px;padding:8px 0 10px;display:flex;flex-direction:column;align-items:center;gap:2px}
+nav button svg{width:22px;height:22px;stroke:currentColor;fill:none;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+nav button.on{color:var(--accent)}
+main{max-width:720px;margin:0 auto;padding:12px}
+section{display:none}section.on{display:block}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:14px;margin-bottom:12px}
+.card h2{font-size:15px;margin:0 0 10px;color:var(--dim);text-transform:uppercase;letter-spacing:.06em;font-weight:600}
+canvas.radar{width:100%;aspect-ratio:4/3;display:block;border-radius:12px;background:var(--bg);border:1px solid var(--line);touch-action:none}
+.stats{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin:10px 0}
+.stat{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:8px 10px}
+.stat b{display:block;font-size:20px}.stat span{font-size:12px;color:var(--dim)}
+@media(max-width:420px){.stats{grid-template-columns:repeat(2,1fr)}}
+.row{display:flex;align-items:center;gap:10px;padding:10px 0;border-top:1px solid var(--line)}
+.row:first-of-type{border-top:0}
+.row>label:not(.sw){flex:1;min-width:0}.row label small{display:block;color:var(--dim);font-size:13px}
+.row .v{min-width:64px;text-align:right;color:var(--text);font-variant-numeric:tabular-nums}
+input[type=range]{width:40%;accent-color:var(--accent)}
+select,input[type=text],input[type=password],input[type=number]{background:var(--panel2);color:var(--text);border:1px solid var(--line);border-radius:8px;padding:8px 10px;font:inherit;max-width:60%}
+input[type=number]{width:90px}
+.sw{position:relative;width:50px;height:30px;flex:none;display:block;cursor:pointer}.sw input{opacity:0;width:0;height:0}
+.sw i{position:absolute;inset:0;background:var(--grid);border-radius:15px;transition:.15s}
+.sw i:before{content:"";position:absolute;width:24px;height:24px;left:3px;top:3px;background:#fff;border-radius:50%;transition:.15s}
+.sw input:checked+i{background:var(--accent)}.sw input:checked+i:before{transform:translateX(20px)}
+button.b{background:var(--panel2);color:var(--text);border:1px solid var(--line);border-radius:10px;padding:10px 16px;font:inherit;font-weight:600}
+button.b.p{background:var(--accent);color:#06280a;border-color:var(--accent)}
+button.b.d{color:var(--red);border-color:#5a2a2a}
+button.b:disabled{opacity:.45}
+.btns{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}
+.muted{color:var(--dim);font-size:14px}.err{color:var(--red)}.ok{color:var(--accent)}.warn{color:var(--amber)}
+.net{display:flex;align-items:center;gap:10px;padding:12px 4px;border-top:1px solid var(--line);cursor:pointer}
+.net:first-child{border-top:0}.net .name{flex:1}.net small{color:var(--dim)}
+.bars{display:inline-flex;gap:2px;align-items:flex-end;height:14px}.bars i{width:4px;background:var(--grid);border-radius:1px}.bars i.on{background:var(--accent)}
+.progress{height:10px;background:var(--panel2);border-radius:5px;overflow:hidden;margin:10px 0}.progress i{display:block;height:100%;width:0;background:var(--accent);transition:width .2s}
+.toast{position:fixed;left:50%;bottom:calc(84px + env(safe-area-inset-bottom));transform:translateX(-50%);background:var(--text);color:var(--bg);padding:8px 16px;border-radius:10px;font-weight:600;opacity:0;transition:.2s;pointer-events:none;z-index:9;max-width:90%}
+.toast.on{opacity:1}.toast.bad{background:var(--red);color:#fff}
+table{width:100%;border-collapse:collapse;font-size:14px}td,th{padding:7px 4px;border-top:1px solid var(--line);text-align:left}th{color:var(--dim);font-weight:500}
+.zone{display:flex;gap:8px;align-items:center;flex-wrap:wrap;padding:10px 0;border-top:1px solid var(--line)}
+.zone:first-child{border-top:0}.zone.sel{background:var(--panel2);border-radius:8px;padding:10px}
+.zone b{width:58px}.zone input{width:70px}
+.dot{display:inline-block;width:12px;height:12px;border-radius:3px;margin-right:4px;vertical-align:-1px}
+.banner{background:#3a2a06;border:1px solid #6a4a10;color:#ffd890;border-radius:10px;padding:10px 12px;margin-bottom:12px;display:none}
+a{color:var(--accent)}
+</style>
+</head>
+<body>
+<header>
+  <h1>Human Detector<small id="sub">Connecting…</small></h1>
+  <div class="pill off" id="pill">…</div>
+</header>
+<main>
+  <div class="banner" id="banner"></div>
+
+  <section id="live" class="on">
+    <canvas class="radar" id="radar" width="640" height="480"></canvas>
+    <div class="stats">
+      <div class="stat"><b id="sNear">–</b><span>Nearest</span></div>
+      <div class="stat"><b id="sPeople">0</b><span>People</span></div>
+      <div class="stat"><b id="sVisits">0</b><span>Visits</span></div>
+      <div class="stat"><b id="sHere">–</b><span id="sHereL">Here for</span></div>
+    </div>
+    <div class="card">
+      <div class="row"><label>Show raw radar reports<small>Crosses: what the radar reports before filtering</small></label><label class="sw"><input type="checkbox" id="showRaw"><i></i></label></div>
+      <div class="row"><label>Trails</label><label class="sw"><input type="checkbox" data-k="trails"><i></i></label></div>
+    </div>
+  </section>
+
+  <section id="settings"><div id="form"></div></section>
+
+  <section id="zones">
+    <canvas class="radar" id="zcanvas" width="640" height="480"></canvas>
+    <p class="muted">Drag on the radar to draw a zone (up to 4). Tap one to select it. <span class="dot" style="background:#46566a"></span>Ignore: anything inside is hidden. <span class="dot" style="background:#962828"></span>Alert: with any alert zone set, only people inside one set off the alert.</p>
+    <div class="card"><div id="zlist"></div>
+      <div class="btns"><button class="b p" id="zsave" disabled>Save zones</button><button class="b" id="zundo" disabled>Undo changes</button></div>
+    </div>
+  </section>
+
+  <section id="wifi">
+    <div class="card"><h2>Wi-Fi</h2>
+      <div class="row"><label>Mode<small id="wState"></small></label>
+        <select id="wMode"><option value="off">Off</option><option value="hotspot">Hotspot</option><option value="home">Home network</option></select></div>
+    </div>
+    <div class="card"><h2>Home network</h2>
+      <p class="muted" id="wHome"></p>
+      <div class="btns"><button class="b p" id="scan">Find networks</button></div>
+      <div id="nets"></div>
+      <div id="join" style="display:none">
+        <div class="row"><label id="joinName"></label></div>
+        <div class="row"><input type="password" id="joinPw" placeholder="Password" style="max-width:100%;flex:1" autocomplete="off"></div>
+        <div class="btns"><button class="b p" id="joinGo">Join</button><button class="b" id="joinCancel">Cancel</button></div>
+      </div>
+      <p id="joinMsg"></p>
+    </div>
+    <div class="card"><h2>Hotspot</h2>
+      <p class="muted" id="wHot"></p>
+      <div class="btns"><button class="b" data-act="new_hotspot_password" data-confirm="Make a new hotspot password? Phones that joined before will need the new one (it's on the detector's screen).">New hotspot password</button></div>
+    </div>
+  </section>
+
+  <section id="update">
+    <div class="card"><h2>Firmware</h2>
+      <p>Installed: <b id="uVer">–</b> <span class="muted" id="uBuilt"></span></p>
+      <p class="muted">Choose <b>cyd-human-detector-update.bin</b> from the <a href="https://github.com/notthepotato/cyd-human-detector/releases/latest" target="_blank" rel="noopener">latest release</a> (the full .bin works too). It's checked before anything is written, and if the new version doesn't start, the detector goes back to this one by itself.</p>
+      <input type="file" id="file" accept=".bin,application/octet-stream">
+      <p id="fileInfo"></p>
+      <div class="progress" id="upProg" style="display:none"><i></i></div>
+      <div class="btns"><button class="b p" id="upGo" disabled>Install</button></div>
+      <p class="muted">Or put the .bin on the SD card: the detector offers to install it when it starts (or under Settings › Updates).</p>
+    </div>
+  </section>
+
+  <section id="log">
+    <div class="card"><h2>Recent visits</h2><div id="visits" class="muted">None yet</div>
+      <div class="btns"><a class="b" id="dlLog" href="/api/log.csv" download><button class="b">Download log.csv</button></a><button class="b d" data-act="clear_history" data-confirm="Clear this list? The log on the SD card is kept.">Clear list</button></div>
+    </div>
+    <div class="card"><h2>Device</h2><table id="sys"></table>
+      <div class="btns"><a href="/api/config.txt" download><button class="b">Download settings</button></a>
+        <button class="b" data-act="restart" data-confirm="Restart the detector now?">Restart</button>
+        <button class="b d" data-act="factory_reset" data-confirm="Reset ALL settings? Zones, Wi-Fi and everything else go back to new, and the detector restarts.">Reset all settings</button></div>
+    </div>
+  </section>
+</main>
+
+<nav id="nav">
+  <button data-s="live" class="on"><svg viewBox="0 0 24 24"><path d="M12 20 3 8a13 13 0 0 1 18 0z"/><circle cx="14" cy="11" r="1.5"/></svg>Live</button>
+  <button data-s="settings"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg>Settings</button>
+  <button data-s="zones"><svg viewBox="0 0 24 24"><rect x="4" y="5" width="16" height="14" rx="2" stroke-dasharray="3 2"/></svg>Zones</button>
+  <button data-s="wifi"><svg viewBox="0 0 24 24"><path d="M2 9a15 15 0 0 1 20 0M5 12.5a10 10 0 0 1 14 0M8.5 16a5 5 0 0 1 7 0"/><circle cx="12" cy="19.5" r="1"/></svg>Wi-Fi</button>
+  <button data-s="update"><svg viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M4 21h16"/></svg>Update</button>
+  <button data-s="log"><svg viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h10"/></svg>Log</button>
+</nav>
+<div class="toast" id="toast"></div>
+
+<script>
+"use strict";
+const $=s=>document.querySelector(s), $$=s=>[...document.querySelectorAll(s)];
+let S={}, status=null, live=null, feet=true;
+const FT=30.48;
+
+// ---------------------------------------------------------------- helpers
+function toast(t,bad){const e=$("#toast");e.textContent=t;e.className="toast on"+(bad?" bad":"");clearTimeout(e._t);e._t=setTimeout(()=>e.className="toast",2200)}
+async function api(path,form){
+  const opt=form?{method:"POST",body:new URLSearchParams(form)}:{};
+  const r=await fetch(path,opt);let j={};try{j=await r.json()}catch(e){}
+  if(!r.ok&&!j.errors&&!j.error)j.error="The detector said "+r.status;
+  j.httpOk=r.ok;return j}
+function distCm(v){const m=/^([\d.]+)\s*(ft|m|cm)/.exec(v||"");if(!m)return 0;const n=+m[1];return Math.round(m[2]=="ft"?n*FT:m[2]=="m"?n*100:n)}
+function fmtDist(cm,short){if(!cm)return"–";if(feet){const f=cm/FT;return(f<10?f.toFixed(1):Math.round(f))+(short?"ft":" ft")}return(cm/100).toFixed(1)+(short?"m":" m")}
+function fmtDur(s){s=Math.round(s);if(s<60)return s+" s";if(s<3600)return Math.floor(s/60)+":"+String(s%60).padStart(2,"0");return Math.floor(s/3600)+"h "+String(Math.floor(s/60)%60).padStart(2,"0")+"m"}
+function ago(s){if(s<60)return"just now";if(s<3600)return Math.floor(s/60)+" min ago";if(s<86400)return Math.floor(s/3600)+" h ago";return Math.floor(s/86400)+" d ago"}
+function esc(s){return String(s).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]))}
+
+// ---------------------------------------------------------------- tabs
+$$("#nav button").forEach(b=>b.onclick=()=>{
+  $$("#nav button").forEach(x=>x.classList.toggle("on",x==b));
+  $$("section").forEach(s=>s.classList.toggle("on",s.id==b.dataset.s));
+  if(b.dataset.s=="log"||b.dataset.s=="update"||b.dataset.s=="wifi")refreshStatus();
+  if(b.dataset.s=="zones")zonesFromSettings(false);
+  scrollTo(0,0)});
+
+// ---------------------------------------------------------------- the fan (same geometry as the screen)
+const AX=160,AY=238,R=176,RB=48,HALF=Math.PI/3;
+function fullCm(){return feet?762:800}
+function radius(cm){cm=Math.max(0,Math.min(fullCm(),cm));return RB+cm/fullCm()*(R-RB)}
+function toScreen(x,y){let a=Math.atan2(x,y);a=Math.max(-HALF,Math.min(HALF,a));const r=radius(Math.hypot(x,y)/10);return[AX+r*Math.sin(a),AY-r*Math.cos(a)]}
+function toRadar(px,py){const dx=px-AX,dy=AY-py,r=Math.hypot(dx,dy);let a=Math.atan2(dx,dy);if(r>R+4||Math.abs(a)>HALF+.03)return null;a=Math.max(-HALF,Math.min(HALF,a));const cm=r<=RB?0:Math.min(fullCm(),(r-RB)/(R-RB)*fullCm());return[cm*10*Math.sin(a),cm*10*Math.cos(a)]}
+function css(v){return getComputedStyle(document.documentElement).getPropertyValue(v).trim()}
+const COL={accent:"#4ae854",dim:"#2ca03c",grid:"#3e505c",red:"#ff3028",amber:"#ffb020",text:"#e2eaec"};
+function prep(cv){const ctx=cv.getContext("2d");const w=cv.clientWidth*devicePixelRatio;if(cv.width!=Math.round(w)){cv.width=Math.round(w);cv.height=Math.round(w*.75)}ctx.setTransform(cv.width/320,0,0,cv.width/320,0,0);ctx.clearRect(0,0,320,240);return ctx}
+function drawFan(ctx,liveOk){
+  const main=liveOk?COL.accent:COL.grid;ctx.lineCap="round";
+  const step=feet?152.4:200,n=Math.round(fullCm()/step);
+  ctx.font="7px monospace";ctx.fillStyle=liveOk?COL.dim:COL.grid;
+  for(let i=1;i<n;i++){ctx.beginPath();ctx.arc(AX,AY,radius(i*step),-Math.PI/2-HALF,-Math.PI/2+HALF);ctx.strokeStyle=i==1?main:COL.grid;ctx.lineWidth=i==1?2.5:.7;ctx.stroke();
+    const p=[AX+radius(i*step)*Math.sin(HALF),AY-radius(i*step)*Math.cos(HALF)];ctx.fillText(feet?i*5+"ft":Math.round(i*step/100)+"m",p[0]+3,p[1]+9)}
+  ctx.setLineDash([2,2]);ctx.beginPath();ctx.arc(AX,AY,R,-Math.PI/2-HALF,-Math.PI/2+HALF);ctx.strokeStyle=main;ctx.lineWidth=1.2;ctx.stroke();ctx.setLineDash([]);
+  for(const a of[-Math.PI/6,0,Math.PI/6]){ctx.beginPath();ctx.moveTo(AX+RB*Math.sin(a),AY-RB*Math.cos(a));ctx.lineTo(AX+R*Math.sin(a),AY-R*Math.cos(a));ctx.strokeStyle=liveOk?COL.dim:COL.grid;ctx.lineWidth=.6;ctx.stroke()}
+  for(const s of[-1,1]){ctx.beginPath();ctx.moveTo(AX+RB*Math.sin(s*HALF),AY-RB*Math.cos(s*HALF));ctx.lineTo(AX+R*Math.sin(s*HALF),AY-R*Math.cos(s*HALF));ctx.strokeStyle=main;ctx.lineWidth=2;ctx.stroke()}
+  ctx.beginPath();ctx.arc(AX,AY,RB,-Math.PI/2-HALF,-Math.PI/2+HALF);ctx.strokeStyle=main;ctx.lineWidth=2.5;ctx.stroke();
+  // range, field of view and alert distance
+  const fov=(+S.field_of_view||60)*Math.PI/180,range=distCm(S.range)||800;
+  ctx.setLineDash([3,3]);ctx.strokeStyle="#82541088";ctx.lineWidth=1;
+  if(liveOk&&range<fullCm()-10){ctx.beginPath();ctx.arc(AX,AY,radius(range),-Math.PI/2-fov,-Math.PI/2+fov);ctx.stroke()}
+  if(liveOk&&fov<HALF-.01)for(const s of[-1,1]){ctx.beginPath();ctx.moveTo(AX+RB*Math.sin(s*fov),AY-RB*Math.cos(s*fov));ctx.lineTo(AX+radius(range)*Math.sin(s*fov),AY-radius(range)*Math.cos(s*fov));ctx.stroke()}
+  const alert=distCm(S.alert_distance);
+  if(liveOk&&!hasAlertZones(zonesShown())&&alert&&alert<range-20){ctx.strokeStyle=COL.amber;ctx.beginPath();ctx.arc(AX,AY,radius(alert),-Math.PI/2-fov,-Math.PI/2+fov);ctx.stroke()}
+  ctx.setLineDash([])}
+function zonePath(ctx,z){ctx.beginPath();const c=[[z.x1,z.y1],[z.x2,z.y1],[z.x2,z.y2],[z.x1,z.y2]];for(let e=0;e<4;e++)for(let k=0;k<12;k++){const t=k/12,a=c[e],b=c[(e+1)%4];const p=toScreen((a[0]+(b[0]-a[0])*t)*10,Math.max(1,(a[1]+(b[1]-a[1])*t)*10));e||k?ctx.lineTo(p[0],p[1]):ctx.moveTo(p[0],p[1])}ctx.closePath()}
+function drawZones(ctx,zones,sel){zones.forEach((z,i)=>{if(!z||z.type=="off")return;const alert=z.type=="alert";zonePath(ctx,z);ctx.fillStyle=alert?"#96282855":"#46566a55";ctx.fill();ctx.strokeStyle=i==sel?"#fff":alert?"#ff5a50":"#8296aa";ctx.lineWidth=i==sel?2:1;ctx.stroke();
+  const p=toScreen((z.x1+z.x2)*5,(z.y1+z.y2)*5);ctx.fillStyle=ctx.strokeStyle;ctx.font="bold 8px sans-serif";ctx.textAlign="center";ctx.fillText(i+1,p[0],p[1]+3);ctx.textAlign="left"})}
+function hasAlertZones(z){return z.some(x=>x&&x.type=="alert")}
+
+// ---------------------------------------------------------------- live view
+const dots={};  // id -> {x,y,tx,ty,trail:[]}
+let showRaw=false;$("#showRaw").onchange=e=>showRaw=e.target.checked;
+function onLive(d){
+  live=d;live.at=performance.now();
+  const ids=new Set();
+  for(const p of d.p){const [id,x,y,coast,alert]=p;ids.add(id);let o=dots[id];
+    if(!o)o=dots[id]={x,y,trail:[]};o.tx=x;o.ty=y;o.coast=coast;o.alert=alert;
+    if(!coast){o.trail.push([x,y]);if(o.trail.length>18)o.trail.shift()}}
+  for(const id in dots)if(!ids.has(+id))delete dots[id];
+  const pill=$("#pill");
+  if(!d.c){pill.textContent="NO RADAR";pill.className="pill off"}
+  else if(d.pr){const n=d.p.filter(p=>p[4]).length;pill.textContent=n>1?n+" HERE":"PERSON";pill.className="pill alert"}
+  else{pill.textContent="CLEAR";pill.className="pill"}
+  $("#sNear").textContent=d.p.length?fmtDist(Math.round(Math.hypot(d.p[0][1],d.p[0][2])/10),1):"–";
+  $("#sPeople").textContent=d.p.length;$("#sVisits").textContent=d.v;
+  $("#sHere").textContent=d.pr?fmtDur(d.vs):"–";
+}
+function frame(){
+  requestAnimationFrame(frame);
+  const cv=$("#live").classList.contains("on")?$("#radar"):$("#zones").classList.contains("on")?$("#zcanvas"):null;
+  if(!cv)return;
+  const ctx=prep(cv),ok=live&&live.c&&performance.now()-live.at<4000;
+  drawFan(ctx,ok);
+  if(cv.id=="zcanvas"){drawZones(ctx,zoneEdit,zoneSel);if(drag){ctx.setLineDash([4,3]);zonePath(ctx,drag);ctx.strokeStyle="#fff";ctx.lineWidth=1.5;ctx.stroke();ctx.setLineDash([])}}
+  else drawZones(ctx,zonesShown(),-1);
+  if(!ok){ctx.fillStyle=COL.amber;ctx.font="bold 16px sans-serif";ctx.textAlign="center";ctx.fillText(live?"NO RADAR":"Connecting…",160,130);ctx.textAlign="left";return}
+  // ping
+  const t=performance.now()%2200;if(t<1700){const r=RB+(R-RB)*t/1700;ctx.beginPath();ctx.arc(AX,AY,r,-Math.PI/2-HALF,-Math.PI/2+HALF);ctx.strokeStyle="#a0ff9688";ctx.lineWidth=2;ctx.stroke()}
+  if(showRaw&&cv.id=="radar")for(const r of live.r){const p=toScreen(r[0],r[1]);ctx.strokeStyle=r[2]?COL.grid:COL.text;ctx.lineWidth=1;ctx.beginPath();ctx.moveTo(p[0]-3,p[1]-3);ctx.lineTo(p[0]+3,p[1]+3);ctx.moveTo(p[0]-3,p[1]+3);ctx.lineTo(p[0]+3,p[1]-3);ctx.stroke()}
+  for(const k of live.k||[]){const p=toScreen(k[0],k[1]);ctx.strokeStyle="#8296aa";ctx.setLineDash([2,2]);ctx.beginPath();ctx.arc(p[0],p[1],7,0,7);ctx.stroke();ctx.setLineDash([])}
+  for(const id in dots){const o=dots[id];o.x+=(o.tx-o.x)*.18;o.y+=(o.ty-o.y)*.18;
+    if(S.trails!="off"&&o.trail.length>1){ctx.beginPath();o.trail.forEach((q,i)=>{const p=toScreen(q[0],q[1]);i?ctx.lineTo(p[0],p[1]):ctx.moveTo(p[0],p[1])});const p=toScreen(o.x,o.y);ctx.lineTo(p[0],p[1]);ctx.strokeStyle="#c8262288";ctx.lineWidth=2;ctx.stroke()}
+    const p=toScreen(o.x,o.y),c=o.alert?COL.red:COL.amber;
+    ctx.globalAlpha=o.coast?.45:1;ctx.beginPath();ctx.arc(p[0],p[1],8+Math.sin(performance.now()/160+ +id)*1.3,0,7);ctx.strokeStyle=c+"66";ctx.lineWidth=1.3;ctx.stroke();
+    ctx.beginPath();ctx.arc(p[0],p[1],5.3,0,7);ctx.strokeStyle=c;ctx.lineWidth=1.6;ctx.stroke();ctx.beginPath();ctx.arc(p[0],p[1],3,0,7);ctx.fillStyle=o.alert?"#ffb496":"#ffe296";ctx.fill();
+    ctx.fillStyle=COL.text;ctx.font="bold 8px sans-serif";ctx.fillText(id,p[0]+8,p[1]-7);ctx.globalAlpha=1}
+}
+requestAnimationFrame(frame);
+let es=null;
+function connectLive(){try{es&&es.close();es=new EventSource("/events");es.onmessage=e=>{try{onLive(JSON.parse(e.data))}catch(x){}};es.onerror=()=>{$("#sub").textContent="Reconnecting…"};es.onopen=()=>refreshStatus()}catch(e){}}
+
+// ---------------------------------------------------------------- settings form
+const DIM=[[0,"Never"],[15,"15 s"],[30,"30 s"],[60,"1 min"],[120,"2 min"],[300,"5 min"],[600,"10 min"],[1800,"30 min"]];
+const FORM=[
+ ["Detection",[
+  ["range","Range","dist",100,800,"Ignore anything farther away"],
+  ["field_of_view","Angle each side","num",20,60,"Ignore anything wider than this from straight ahead",5,"°"],
+  ["sensitivity","Sensitivity","sel",["fast","normal","strict"],"How sure it must be before someone shows up. Strict ignores more stray reflections."],
+  ["smoothing","Smoothing","sel",["low","medium","high"],"High is steadier but follows people a little behind"],
+  ["hold_time","Hold time","num",0,10,"Keep showing someone this long after the radar loses them",.5," s"],
+  ["ghost_filter","Hide echoes","bool","Copies of a person that show up right behind them"],
+  ["clutter_filter","Hide clutter","bool","Spots that keep showing up in one place but never move around, like a fan"],
+  ["clutter_seconds","Clutter after","num",10,600,"",10," s"],
+  ["still_targets","Count still targets","bool","Reports of things that aren't moving at all"],
+  ["mirror","Swap left and right","bool","If people show up on the wrong side"]]],
+ ["Alerts & LED",[
+  ["alert_distance","Alert distance","dist",30,800,"Someone counts as here within this (when no alert zones are set)"],
+  ["clear_seconds","Clear after","num",1,120,"Seconds with nobody before it shows CLEAR",1," s"],
+  ["beeps","Beeps","num",0,10,"When someone arrives (needs a speaker on SPEAK)",1,""],
+  ["beep_hz","Beep pitch","num",200,8000,"",100," Hz"],
+  ["volume","Volume","sel",["low","medium","high"]],
+  ["led","LED on the back","sel",["off","alert","status","solid"],"Alert: red while someone is here. Status: green clear, red person."],
+  ["led_color","LED color","sel",["red","green","blue","yellow","white","purple","cyan"],"For Solid"],
+  ["led_brightness","LED brightness","num",0,100,"",5,"%"],
+  ["led_invert","LED wired inverted","bool","Lit when it should be off? Some boards need this"],
+  ["log","Log to SD card","bool","Arrivals and departures, in detector/log.csv"]]],
+ ["Display",[
+  ["units","Units","sel",["ft","m"]],
+  ["brightness","Brightness","num",5,100,"",5,"%"],
+  ["dim_after","Dim when idle","dim","With nobody here and no touches"],
+  ["dim_brightness","Dimmed brightness","num",1,100,"",1,"%"],
+  ["theme","Radar color","sel",["green","blue","amber"]],
+  ["rotation","Screen","sel",["1","3"],"",["Normal","Upside down"]],
+  ["invert_colors","Invert colors","bool","Colors look like a photo negative? Some boards need this"]]],
+ ["Battery",[
+  ["battery","Battery gauge","bool","Through a voltage divider into IO35 (P3)"],
+  ["battery_divider","Divider ratio","num",1,20,"(R1 + R2) / R2",.05,""],
+  ["battery_offset","Calibration","num",-2,2,"Volts added to the reading, to match a multimeter",.01," V"]]],
+ ["Network",[
+  ["hostname","Name on the network","text","http://NAME.local"],
+  ["timezone","Time zone","tz","For the times in the log"],
+  ["web_password","Web app password","pw","User name admin. Empty: no password"]]],
+];
+function control(f){
+  const [k,label,type]=f;const v=S[k];let h="",help="";
+  const row=c=>`<div class="row"><label>${esc(label)}${help?`<small>${esc(help)}</small>`:""}</label>${c}</div>`;
+  if(type=="bool"){help=f[3]||"";return row(`<label class="sw"><input type="checkbox" data-k="${k}" ${v=="on"?"checked":""}><i></i></label>`)}
+  if(type=="sel"){help=f[4]||"";const names=f[5];return row(`<select data-k="${k}">${f[3].map((o,i)=>`<option value="${o}" ${o==v?"selected":""}>${esc(names?names[i]:o[0].toUpperCase()+o.slice(1))}</option>`).join("")}</select>`)}
+  if(type=="dim"){help=f[3];return row(`<select data-k="${k}">${DIM.map(d=>`<option value="${d[0]}" ${d[0]==+v?"selected":""}>${d[1]}</option>`).join("")}</select>`)}
+  if(type=="tz"){help=f[3];const list=S.timezones||[];const known=list.includes(v);return row(`<select data-k="${k}">${list.map(z=>`<option ${z==v?"selected":""}>${z}</option>`).join("")}${known?"":`<option selected value="${esc(v)}">${esc(v)}</option>`}</select>`)}
+  if(type=="text"){help=f[3];return row(`<input type="text" data-k="${k}" value="${esc(v||"")}" maxlength="24" autocapitalize="off">`)}
+  if(type=="pw"){help=f[3];return row(`<input type="password" data-k="${k}" placeholder="${S.web_password_set?"(set)":"(none)"}" maxlength="32" autocomplete="new-password">`)}
+  if(type=="dist"){help=f[5];const cm=distCm(v),step=feet?1:.5,min=feet?Math.ceil(f[3]/FT):f[3]/100,max=feet?Math.floor(f[4]/FT):f[4]/100,val=feet?Math.round(cm/FT):Math.round(cm/50)/2;
+    return row(`<input type="range" data-k="${k}" data-dist min="${min}" max="${max}" step="${step}" value="${val}"><span class="v" data-for="${k}">${val} ${feet?"ft":"m"}</span>`)}
+  help=f[5]||"";const step=f[6]||1,unit=f[7]||"";
+  return row(`<input type="range" data-k="${k}" min="${f[3]}" max="${f[4]}" step="${step}" value="${parseFloat(v)}" data-unit="${unit}"><span class="v" data-for="${k}">${parseFloat(v)}${unit}</span>`)}
+function buildForm(){
+  $("#form").innerHTML=FORM.map(([g,items])=>`<div class="card"><h2>${g}</h2>${items.map(control).join("")}${g=="Alerts & LED"?`<div class="btns"><button class="b" data-act="test_beep">Test beep</button></div>`:""}</div>`).join("");
+  bindInputs($("#form"));syncLiveToggles()}
+function syncLiveToggles(){$$('#live [data-k]').forEach(i=>i.checked=S[i.dataset.k]=="on")}
+function valueOf(i){if(i.type=="checkbox")return i.checked?"on":"off";if(i.dataset.dist!=null)return i.value+(feet?" ft":" m");return i.value}
+async function save(k,v){
+  const old=S[k];S[k]=v;
+  const r=await api("/api/settings",{[k]:v}).catch(()=>({error:"No connection"}));
+  if(r.ok){toast("Saved");if(k=="units"){feet=v=="ft";buildForm()}if(k=="web_password")S.web_password_set=!!v}
+  else{S[k]=old;toast((r.errors&&r.errors[k])||r.error||"Not saved",1);buildForm()}}
+function bindInputs(root){
+  root.querySelectorAll("[data-k]").forEach(i=>{
+    const k=i.dataset.k;
+    if(i.type=="range"){i.oninput=()=>{const o=root.querySelector(`[data-for="${k}"]`);if(o)o.textContent=i.dataset.dist!=null?i.value+(feet?" ft":" m"):i.value+(i.dataset.unit||"")};i.onchange=()=>save(k,valueOf(i))}
+    else if(i.type=="text"||i.type=="password"){i.onchange=()=>save(k,i.value.trim())}
+    else i.onchange=()=>save(k,valueOf(i))})}
+bindInputs($("#live"));
+document.addEventListener("click",async e=>{const b=e.target.closest("[data-act]");if(!b)return;
+  if(b.dataset.confirm&&!confirm(b.dataset.confirm))return;
+  const r=await api("/api/action",{do:b.dataset.act}).catch(()=>({error:"No connection"}));
+  if(!r.ok){toast(r.error||"Didn't work",1);return}
+  const a=b.dataset.act;toast(a=="test_beep"?"Beep!":a=="restart"||a=="factory_reset"?"Restarting…":"Done");
+  if(a=="restart"||a=="factory_reset")waitForRestart(null);
+  if(a=="clear_history")setTimeout(refreshStatus,400)});
+
+// ---------------------------------------------------------------- zones
+let zoneEdit=[],zoneSaved=[],zoneSel=-1,drag=null,dragFrom=null;
+function parseZone(v){const p=(v||"off").split(",").map(s=>s.trim());if(p[0]=="off"||p.length<5)return null;return{type:p[0],x1:+p[1],y1:+p[2],x2:+p[3],y2:+p[4]}}
+function zonesShown(){return[1,2,3,4].map(i=>parseZone(S["zone"+i]))}
+function zonesFromSettings(keepSel){zoneSaved=zonesShown();zoneEdit=zoneSaved.map(z=>z&&{...z});if(!keepSel)zoneSel=-1;renderZones()}
+function zonesChanged(){return JSON.stringify(zoneEdit)!=JSON.stringify(zoneSaved)}
+function unitVal(cm){return feet?(cm/FT).toFixed(1):(cm/100).toFixed(2)}
+function renderZones(){
+  const u=feet?"ft":"m";
+  $("#zlist").innerHTML=zoneEdit.map((z,i)=>z?`<div class="zone ${i==zoneSel?"sel":""}" data-z="${i}"><b>Zone ${i+1}</b>
+    <select data-zt="${i}"><option value="ignore" ${z.type=="ignore"?"selected":""}>Ignore</option><option value="alert" ${z.type=="alert"?"selected":""}>Alert</option></select>
+    <span class="muted">${unitVal(z.x2-z.x1)} × ${unitVal(z.y2-z.y1)} ${u}, ${unitVal(z.y1)}–${unitVal(z.y2)} ${u} away</span>
+    <button class="b d" data-zd="${i}">Delete</button></div>`:"").join("")||`<p class="muted">No zones yet.</p>`;
+  $("#zsave").disabled=$("#zundo").disabled=!zonesChanged()}
+$("#zlist").onclick=e=>{const d=e.target.closest("[data-zd]");if(d){zoneEdit[+d.dataset.zd]=null;zoneSel=-1;renderZones();return}const z=e.target.closest("[data-z]");if(z&&e.target.tagName!="SELECT"){zoneSel=+z.dataset.z;renderZones()}};
+$("#zlist").onchange=e=>{const t=e.target.dataset.zt;if(t!=null){zoneEdit[+t].type=e.target.value;renderZones()}};
+$("#zundo").onclick=()=>zonesFromSettings(false);
+$("#zsave").onclick=async()=>{const f={};zoneEdit.forEach((z,i)=>f["zone"+(i+1)]=z?`${z.type}, ${z.x1}, ${z.y1}, ${z.x2}, ${z.y2}`:"off");
+  const r=await api("/api/settings",f).catch(()=>({error:"No connection"}));
+  if(r.ok){Object.assign(S,f);zonesFromSettings(true);toast("Zones saved")}else toast(r.error||Object.values(r.errors||{})[0]||"Not saved",1)};
+function canvasPoint(e){const cv=$("#zcanvas"),b=cv.getBoundingClientRect();return[(e.clientX-b.left)/b.width*320,(e.clientY-b.top)/b.height*240]}
+const zc=$("#zcanvas");
+zc.onpointerdown=e=>{zc.setPointerCapture(e.pointerId);dragFrom=canvasPoint(e);drag=null};
+zc.onpointermove=e=>{if(!dragFrom)return;const p=canvasPoint(e);if(Math.hypot(p[0]-dragFrom[0],p[1]-dragFrom[1])<6)return;
+  const a=toRadar(...dragFrom),b=toRadar(...p);if(!a||!b)return;
+  drag={type:"ignore",x1:Math.round(Math.min(a[0],b[0])/10),x2:Math.round(Math.max(a[0],b[0])/10),y1:Math.round(Math.min(a[1],b[1])/10),y2:Math.round(Math.max(a[1],b[1])/10)}};
+zc.onpointerup=e=>{const p=canvasPoint(e);
+  if(drag){const z=drag;drag=null;dragFrom=null;
+    if(z.x2-z.x1<20||z.y2-z.y1<20){toast("Too small: drag further",1);return}
+    const i=zoneEdit.findIndex(x=>!x);if(i<0){toast("All 4 zones are in use",1);return}
+    zoneEdit[i]=z;zoneSel=i;renderZones();toast("Zone "+(i+1)+" added: Save zones to keep it");return}
+  dragFrom=null;const r=toRadar(...p);zoneSel=-1;
+  if(r)for(let i=3;i>=0;i--){const z=zoneEdit[i];if(z&&r[0]/10>=z.x1&&r[0]/10<=z.x2&&r[1]/10>=z.y1&&r[1]/10<=z.y2){zoneSel=i;break}}
+  renderZones()};
+
+// ---------------------------------------------------------------- Wi-Fi
+function renderWifi(){
+  if(!status)return;const w=status.wifi;
+  $("#wMode").value=w.mode;
+  const states={off:"Off",hotspot:"Hotspot on",connecting:"Joining "+w.ssid+"…",connected:"Connected to "+w.ssid,failed:"Can't reach "+w.ssid+": hotspot on"};
+  $("#wState").textContent=states[w.state]||"";
+  $("#wHome").innerHTML=w.ssid?`Saved: <b>${esc(w.ssid)}</b>${w.state=="connected"?` · ${esc(w.ip)} · <a href="http://${esc(w.host)}.local/">${esc(w.host)}.local</a>`:""}`:"No home network saved yet. Find yours below.";
+  $("#wHot").innerHTML=`<b>${esc(w.hotspotName)}</b> · ${w.hotspot?`on, ${w.clients} connected · <a href="http://192.168.4.1/">192.168.4.1</a>`:"off"}. The password and a QR code to join are on the detector: Settings › Wi-Fi.`}
+$("#wMode").onchange=async e=>{const v=e.target.value;
+  if(v=="home"&&!status.wifi.ssid){toast("Find and join your network first",1);renderWifi();return}
+  if(v=="off"&&!confirm("Turn Wi-Fi off? This page stops working until it's turned back on from the detector's screen.")){renderWifi();return}
+  await save("wifi",v);setTimeout(refreshStatus,1500)};
+function bars(rssi){const n=rssi>-55?4:rssi>-67?3:rssi>-75?2:1;return`<span class="bars">${[1,2,3,4].map(i=>`<i class="${i<=n?"on":""}" style="height:${i*3+2}px"></i>`).join("")}</span>`}
+let joinSsid="";
+async function scan(){
+  $("#scan").disabled=true;$("#nets").innerHTML=`<p class="muted">Looking…</p>`;
+  for(let i=0;i<20;i++){const r=await api("/api/scan"+(i?"":"?refresh=1")).catch(()=>({}));
+    if(r.networks){$("#nets").innerHTML=r.networks.length?r.networks.map(n=>`<div class="net" data-ssid="${esc(n.ssid)}">${bars(n.rssi)}<span class="name">${esc(n.ssid)}</span><small>${n.open?"open":"🔒"}</small></div>`).join(""):`<p class="muted">No networks found.</p>`;break}
+    await new Promise(r=>setTimeout(r,1000))}
+  $("#scan").disabled=false}
+$("#scan").onclick=scan;
+$("#nets").onclick=e=>{const n=e.target.closest(".net");if(!n)return;joinSsid=n.dataset.ssid;$("#joinName").innerHTML=`Join <b>${esc(joinSsid)}</b>`;$("#join").style.display="";$("#joinPw").value="";$("#joinPw").focus()};
+$("#joinCancel").onclick=()=>$("#join").style.display="none";
+$("#joinGo").onclick=async()=>{
+  const msg=$("#joinMsg");const r=await api("/api/wifi",{ssid:joinSsid,password:$("#joinPw").value}).catch(()=>({error:"No connection"}));
+  if(!r.ok){msg.innerHTML=`<span class="err">${esc(r.error||"Didn't work")}</span>`;return}
+  $("#join").style.display="none";msg.innerHTML=`<span class="muted">Joining ${esc(joinSsid)}… (the hotspot may drop for a moment)</span>`;
+  const t0=Date.now();
+  while(Date.now()-t0<60000){await new Promise(r=>setTimeout(r,2000));
+    const w=await api("/api/wifi").catch(()=>null);if(!w||!w.state)continue;
+    if(w.state=="connected"){msg.innerHTML=`<span class="ok">Connected!</span> On your home Wi-Fi, open <a href="http://${esc(w.host)}.local/">http://${esc(w.host)}.local</a> or <a href="http://${esc(w.ip)}/">http://${esc(w.ip)}</a>. The hotspot turns off in a couple of minutes.`;refreshStatus();return}
+    if(w.state=="failed"){msg.innerHTML=`<span class="err">Couldn't join ${esc(joinSsid)}.</span> Check the password and try again.`;refreshStatus();return}}
+  msg.innerHTML=`<span class="warn">Still trying.</span> If your phone left the hotspot, the detector's screen shows how it went.`};
+
+// ---------------------------------------------------------------- firmware update
+let upFile=null,upVersion="";
+function str(b,o,n){let s="";for(let i=0;i<n&&b[o+i];i++)s+=String.fromCharCode(b[o+i]);return s}
+function checkImage(b){
+  let off=0;if(b[0]==0xFF){if(b.length<0x10200||b[0x1000]!=0xE9)return{e:"That file isn't ESP32 firmware"};off=0x10000}
+  if(b.length<off+0x200||b[off]!=0xE9)return{e:"That file isn't ESP32 firmware"};
+  if(b[off+12]|b[off+13]<<8)return{e:"That firmware is for a different ESP32 chip"};
+  if((b[off+0x20]|b[off+0x21]<<8|b[off+0x22]<<16|b[off+0x23]<<24)>>>0!=0xABCD5432)return{e:"That file isn't ESP32 firmware"};
+  if(str(b,off+0x120,16)!="CYDHD-FIRMWARE")return{e:"That's not Human Detector firmware"};
+  return{v:str(b,off+0x130,16),built:str(b,off+0x150,24),full:off>0}}
+function cmpVer(a,b){const x=a.split("."),y=b.split(".");for(let i=0;i<4;i++){const d=(+x[i]||0)-(+y[i]||0);if(d)return d}return 0}
+$("#file").onchange=async e=>{
+  upFile=e.target.files[0];const info=$("#fileInfo");$("#upGo").disabled=true;if(!upFile)return;
+  const b=new Uint8Array(await upFile.slice(0,0x10400).arrayBuffer());const c=checkImage(b);
+  if(c.e){info.innerHTML=`<span class="err">${c.e}.</span>`;return}
+  upVersion=c.v;const cur=status?status.version:"";const d=cur?cmpVer(c.v,cur):1;
+  info.innerHTML=`Version <b>${esc(c.v)}</b> <span class="muted">(built ${esc(c.built)}${c.full?", full image":""})</span>`+(d==0?` · <span class="warn">already installed</span>`:d<0?` · <span class="warn">older than ${esc(cur)}</span>`:` · <span class="ok">newer</span>`);
+  $("#upGo").disabled=false};
+$("#upGo").onclick=()=>{
+  if(!upFile)return;$("#upGo").disabled=true;const prog=$("#upProg"),bar=prog.firstElementChild,info=$("#fileInfo");prog.style.display="";
+  const fd=new FormData();fd.append("firmware",upFile,upFile.name);
+  const x=new XMLHttpRequest();x.open("POST","/api/update");
+  x.upload.onprogress=e=>{if(e.lengthComputable)bar.style.width=(e.loaded/e.total*100)+"%"};
+  x.onload=()=>{let j={};try{j=JSON.parse(x.responseText)}catch(e){}
+    if(x.status==200&&j.ok){bar.style.width="100%";info.innerHTML=`<span class="ok">Installed ${esc(j.version)}.</span> Restarting…`;waitForRestart(j.version)}
+    else{info.innerHTML=`<span class="err">${esc(j.error||"Upload failed ("+x.status+")")}</span>`;prog.style.display="none";$("#upGo").disabled=false}};
+  x.onerror=()=>{info.innerHTML=`<span class="err">The connection dropped during the upload. Nothing was changed: try again.</span>`;prog.style.display="none";$("#upGo").disabled=false};
+  x.send(fd)};
+async function waitForRestart(version){
+  const ban=$("#banner");ban.style.display="block";ban.textContent="Restarting the detector…";
+  await new Promise(r=>setTimeout(r,4000));
+  for(let i=0;i<40;i++){const s=await api("/api/status").catch(()=>null);
+    if(s&&s.version){ban.textContent=version&&s.version!=version?`It restarted with ${s.version}: the update didn't start, so it went back.`:`Back up${version?", running "+s.version:""}.`;
+      setTimeout(()=>ban.style.display="none",6000);load();return}
+    await new Promise(r=>setTimeout(r,1500))}
+  ban.textContent="It hasn't come back yet. If it's on your home Wi-Fi, try reloading this page in a minute."}
+
+// ---------------------------------------------------------------- status, log
+async function refreshStatus(){
+  const s=await api("/api/status").catch(()=>null);if(!s||!s.version)return;status=s;
+  $("#sub").textContent=`v${s.version}`+(s.wifi.state=="connected"?` · ${s.wifi.host}.local`:s.wifi.hotspot?" · hotspot":"")+(s.battery.on&&s.battery.valid?` · ${s.battery.percent}%`:"");
+  $("#uVer").textContent=s.version;$("#uBuilt").textContent="built "+s.built;
+  const h=s.history;$("#visits").innerHTML=h.length?`<table><tr><th>When</th><th>Stayed</th><th>Closest</th><th>People</th></tr>${h.map(v=>`<tr><td>${esc(v.time?v.time.slice(5):ago(v.ago))}</td><td>${v.ongoing?"here now":fmtDur(v.duration)}</td><td>${fmtDist(v.closest,1)}</td><td>${v.people}</td></tr>`).join("")}</table>`:"None yet";
+  const rows=[["Version",s.version+" ("+s.board+")"],["Time",s.time||"not set (needs home Wi-Fi)"],["Running for",fmtDur(s.uptime)],["Free memory",s.heap+" KB"],
+    ["Radar",s.radar.ok?`OK, ${s.radar.rate} reports/s`:"not connected"],["Radar link",`${s.radar.bad} bad reports, lost ${s.radar.drops} times`],
+    ["SD card",s.sd.card?(s.sd.logging?"logging":"in, not logging"):"none"]];
+  if(s.battery.on)rows.push(["Battery",s.battery.valid?`${s.battery.volts.toFixed(2)} V, ${s.battery.percent}%`:"no reading"]);
+  if(s.sd.update)rows.push(["SD card update",s.sd.update+" (install it on the detector: Settings › Updates)"]);
+  $("#sys").innerHTML=rows.map(r=>`<tr><th>${r[0]}</th><td>${esc(r[1])}</td></tr>`).join("");
+  renderWifi()}
+async function load(){
+  const s=await api("/api/settings").catch(()=>null);if(!s||!s.units){$("#sub").textContent="Can't reach the detector";setTimeout(load,3000);return}
+  S=s;feet=S.units=="ft";buildForm();zonesFromSettings(false);await refreshStatus();connectLive()}
+load();setInterval(()=>{if(!document.hidden)refreshStatus()},15000);
+document.addEventListener("visibilitychange",()=>{if(!document.hidden&&(!es||es.readyState==2))connectLive()});
+</script>
+</body>
+</html>

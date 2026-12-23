@@ -1,0 +1,127 @@
+// Every user setting, and the text format they're saved in.
+//
+// The same "key = value" lines are used everywhere: detector/config.txt on the SD card, the copy
+// kept in the board's flash (NVS), and the web app (which sends one key and value per change).
+// Plain C++ (no Arduino headers), unit-tested on a computer (host_tests/).
+#pragma once
+#include <stddef.h>
+#include <stdint.h>
+
+// A rectangle on the floor, in centimeters as the radar sees it: x is left (-) / right (+),
+// y is straight ahead. Ignore zones hide everything inside; with any alert zone set, only people
+// inside an alert zone set off the alert.
+enum class ZoneType : uint8_t { Off, Ignore, Alert };
+struct Zone {
+  ZoneType type = ZoneType::Off;
+  int16_t x1 = 0, y1 = 0, x2 = 0, y2 = 0;  // cm, x1 <= x2, y1 <= y2
+
+  bool active() const { return type != ZoneType::Off; }
+  bool contains(float xCm, float yCm) const { return xCm >= x1 && xCm <= x2 && yCm >= y1 && yCm <= y2; }
+};
+constexpr int kMaxZones = 4;
+
+enum class WifiMode : uint8_t { Off, Hotspot, Home };
+enum class LedMode : uint8_t { Off, Alert, Status, Solid };
+
+constexpr int kLedColors = 7;
+uint32_t ledColorRgb(int index);    // 0xRRGGBB
+const char* ledColorName(int index);  // "red", ...
+
+constexpr int kThemes = 3;
+const char* themeName(int index);  // "green", "blue", "amber"
+
+struct Settings {
+  // Detection
+  uint16_t rangeCm = 800;       // ignore anything farther (100..800)
+  uint8_t fovDeg = 60;          // ignore anything wider than this, each side of center (20..60)
+  uint8_t sensitivity = 1;      // 0 fast, 1 normal, 2 strict: how many reports before someone shows
+  uint8_t smoothing = 1;        // 0 low, 1 medium, 2 high
+  uint16_t holdMs = 1500;       // keep a person after the radar loses them (0..10000)
+  bool ghostFilter = true;      // hide echoes right behind a person
+  bool clutterFilter = false;   // hide things that never move (fans, curtains)
+  uint16_t clutterSeconds = 60; // ... after this long (10..600)
+  bool stillTargets = true;     // count reports with a speed of 0
+  bool mirror = false;          // swap left and right (depends on how the radar is mounted)
+
+  // Alerts
+  uint16_t alertCm = 610;       // a person counts as "here" within this distance (30..800): 20 ft
+  uint16_t clearSeconds = 3;    // nobody for this long -> clear again (1..600)
+  uint8_t beepCount = 2;        // beeps when someone arrives (0..10)
+  uint16_t beepHz = 2600;       // 200..8000
+  uint8_t volume = 2;           // 0 low, 1 medium, 2 high
+  LedMode ledMode = LedMode::Alert;
+  uint8_t ledColor = 0;         // Solid mode: index for ledColorRgb
+  uint8_t ledBrightness = 100;  // 0..100 %
+  bool ledInvert = false;       // LED lit when its pins are HIGH (some boards)
+  bool logToSd = true;
+
+  // Display
+  bool useFeet = true;
+  uint8_t rotation = 1;         // 1 landscape, 3 upside down
+  uint8_t brightness = 100;     // 5..100 %
+  uint16_t dimAfterS = 0;       // dim the screen after this long with nobody and no touch (0 = never)
+  uint8_t dimBrightness = 10;   // 1..100 %
+  uint8_t theme = 0;
+  bool trails = true;
+  bool invertColors = false;    // for boards whose screen shows inverted colors
+
+  // Wi-Fi
+  WifiMode wifiMode = WifiMode::Off;
+  char wifiSsid[33] = "";
+  char wifiPassword[64] = "";
+  char hotspotPassword[17] = "";  // made up on first start if empty
+  char hostname[25] = "humandetector";
+  char webPassword[33] = "";      // empty = no password for the web app
+  char timezone[48] = "PST8PDT,M3.2.0,M11.1.0";
+
+  // Battery (a voltage divider into IO35)
+  bool battery = false;
+  uint16_t batteryDivider = 200;  // (R1 + R2) / R2 x 100
+  int16_t batteryOffsetMv = 0;    // calibration: added to the measured battery voltage
+
+  Zone zones[kMaxZones];
+
+  bool hasAlertZones() const;
+};
+
+enum class ConfigLine { Blank, Applied, Error };
+
+// One line of config.txt ("key = value  # comment"). On error, writes a short reason to `why`.
+ConfigLine applyConfigLine(const char* line, Settings& settings, char* why, size_t whyLen);
+
+// One setting by name, the value as typed (no comments or quotes). Used by the web app.
+ConfigLine applySetting(const char* key, const char* value, Settings& settings, char* why, size_t whyLen);
+
+// The current value of one setting as it's written in config.txt. False for an unknown key.
+bool formatSetting(const char* key, const Settings& settings, char* out, size_t outLen);
+
+// Every key, in config.txt order.
+int settingKeyCount();
+const char* settingKey(int index);
+bool settingIsSecret(const char* key);  // passwords: never written to config.txt or sent to the web app
+
+enum : uint8_t {
+  kFormatComments = 1,  // config.txt: explain each setting
+  kFormatSecrets = 2,   // include passwords (the copy in flash only)
+};
+// All settings as config.txt text. Returns the length written (always NUL-terminated), or the
+// length needed if `out` is too small.
+size_t formatSettings(const Settings& settings, uint8_t flags, char* out, size_t outLen);
+
+// Applies every line of a config text. Returns how many lines had errors; the first error's line
+// number and reason go to `firstErrorLine` / `why`.
+int applyConfigText(const char* text, Settings& settings, int* firstErrorLine, char* why, size_t whyLen);
+
+// Friendly timezone names ("pacific", "eastern", ...) to POSIX TZ strings. nullptr if unknown.
+const char* timezoneFor(const char* name);
+// The friendly name for a POSIX TZ string, or nullptr.
+const char* timezoneName(const char* posix);
+int timezoneCount();
+const char* timezoneNameAt(int index);
+
+// A hotspot password: 8 characters from letters and digits that can't be confused (no 0/O, 1/l).
+// `random32` is called for randomness (esp_random on the board).
+void makeHotspotPassword(char out[9], uint32_t (*random32)());
+
+// FNV-1a, for "has config.txt changed since it was last read?"
+uint32_t textHash(const char* text, size_t len);

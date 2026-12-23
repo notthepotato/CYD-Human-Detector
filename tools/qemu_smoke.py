@@ -1,0 +1,137 @@
+#!/usr/bin/env python3
+"""Boots the firmware in Espressif's QEMU and walks a pretend person past the radar.
+
+    python3 tools/qemu_smoke.py path/to/qemu-system-xtensa .pio/build/cyd/firmware.factory.bin
+
+QEMU has no screen, touch panel, SD card or Wi-Fi, but it runs the real firmware: start-up,
+settings in flash, the radar link (fed RD-03D frames over UART2), the tracker, presence and the
+log. Passes if the board starts, asks the radar for 3-target mode, logs an arrival and a
+departure, notices the radar going quiet, never crashes, and starts again from its saved settings.
+"""
+import os
+import re
+import socket
+import struct
+import subprocess
+import sys
+import tempfile
+import time
+
+
+def signed(v):
+    return struct.pack("<H", (abs(v) & 0x7FFF) | (0x8000 if v >= 0 else 0))
+
+
+def frame(targets):
+    f = b"\xAA\xFF\x03\x00"
+    for i in range(3):
+        if i < len(targets):
+            x, y, s = targets[i]
+            f += signed(x) + signed(y) + signed(s) + struct.pack("<H", 320)
+        else:
+            f += b"\0" * 8
+    return f + b"\x55\xCC"
+
+
+def free_port():
+    s = socket.socket()
+    s.bind(("127.0.0.1", 0))
+    port = s.getsockname()[1]
+    s.close()
+    return port
+
+
+def boot(qemu, image, seconds, feed):
+    port = free_port()
+    uart0 = image + ".uart0.log"
+    proc = subprocess.Popen(
+        [qemu, "-nographic", "-machine", "esp32", "-m", "4M", "-drive", "file=%s,if=mtd,format=raw" % image,
+         "-serial", "file:" + uart0, "-serial", "null", "-serial", "tcp:127.0.0.1:%d,server=on,wait=off" % port,
+         "-monitor", "none"],
+        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, stdin=subprocess.DEVNULL)
+    sent = b""
+    radar = None
+    for _ in range(100):
+        try:
+            radar = socket.create_connection(("127.0.0.1", port))
+            break
+        except OSError:
+            time.sleep(0.1)
+    start = time.time()
+    if radar:
+        radar.setblocking(False)
+    while time.time() - start < seconds:
+        t = time.time() - start
+        targets = feed(t)
+        if radar and targets is not None:
+            try:
+                radar.sendall(frame(targets))
+                sent += radar.recv(1000)
+            except (BlockingIOError, OSError):
+                pass
+        time.sleep(0.1)
+    proc.terminate()
+    proc.wait(10)
+    with open(uart0, errors="replace") as f:
+        return f.read(), sent
+
+
+def walk(t):
+    if t < 9:
+        return []  # nobody (the board is starting up)
+    if t < 19:
+        k = (t - 9) / 10
+        return [(int(-1500 + 1800 * k), int(5000 - 3200 * k), -60)]  # walks in to about 1.8 m
+    if t < 27:
+        return []  # gone: "left" after the clear delay
+    return None  # radar unplugged
+
+
+def main():
+    qemu, firmware = sys.argv[1], sys.argv[2]
+    with open(firmware, "rb") as f:
+        data = f.read()
+    work = tempfile.mkdtemp(prefix="cyd-qemu-")
+    image = os.path.join(work, "flash.bin")
+    with open(image, "wb") as f:
+        f.write(data + b"\xff" * (4 * 1024 * 1024 - len(data)))
+
+    log, sent = boot(qemu, image, 36, walk)
+    print(log)
+    problems = []
+
+    def need(pattern, why):
+        if not re.search(pattern, log):
+            problems.append(why)
+
+    need(r"Human Detector \d+\.\d+\.\d+", "didn't print its version")
+    need(r"Ready\.", "didn't finish starting")
+    need(r"Radar found", "didn't find the radar")
+    need(r",arrived,1,\d+,\d+,0,", "didn't log the arrival")
+    need(r",left,0,0,\d+,\d+,", "didn't log the departure")
+    need(r"Radar LOST", "didn't notice the radar going quiet")
+    if sent.count(bytes.fromhex("fdfcfbfa0200900004030201")) != 2:
+        problems.append("didn't ask the radar for 3-target tracking twice (sent %s)" % sent.hex())
+    for bad in ("Guru Meditation", "Backtrace:", "abort()", "rst:0xc", "Stack canary", "assert failed"):
+        if bad in log:
+            problems.append("crashed: " + bad)
+    m = re.search(r",left,0,0,(\d+),(\d+),", log)
+    if m and not (150 <= int(m.group(1)) <= 200):
+        problems.append("closest distance %s cm, expected about 170" % m.group(1))
+
+    # Second start: the settings saved in flash come back, and nothing crashes.
+    log2, _ = boot(qemu, image, 10, lambda t: [])
+    print(log2)
+    if "Ready." not in log2:
+        problems.append("didn't start a second time")
+    if "Guru Meditation" in log2 or "Backtrace:" in log2:
+        problems.append("crashed on the second start")
+
+    if problems:
+        print("QEMU smoke test FAILED:\n  " + "\n  ".join(problems))
+        sys.exit(1)
+    print("QEMU smoke test passed")
+
+
+if __name__ == "__main__":
+    main()

@@ -1,24 +1,44 @@
 name: Build and test
 
-# Runs the host unit tests and compiles the firmware on every push.
+# Every push: unit tests (tracker, settings, firmware checks, the touch UI), a check of the web
+# app's script, the firmware build, and a smoke test of that firmware in Espressif's QEMU with a
+# pretend radar. Pushing a tag like v2.0.1 also publishes a release with both .bin files.
 on:
   push:
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   host-tests:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - name: Unit tests (radar protocols, detector logic)
+      - name: Unit tests (radar protocol, tracker, settings, firmware checks, calibration)
         run: |
-          g++ -std=c++17 -Wall -Wextra -fsanitize=address,undefined -Iinclude \
-            host_tests/host_tests.cpp src/radar_protocol.cpp src/tracking_protocol.cpp src/detector.cpp \
-            -o host_tests/run
+          g++ -std=c++17 -Wall -Wextra -Werror -fsanitize=address,undefined -Iinclude \
+            host_tests/host_tests.cpp src/tracking_protocol.cpp src/tracker.cpp src/settings.cpp \
+            src/detector.cpp src/firmware_image.cpp src/calibration.cpp -o host_tests/run
           host_tests/run
+      - name: Touch UI tests
+        run: |
+          curl -sSL https://github.com/adafruit/Adafruit-GFX-Library/archive/refs/tags/1.13.0.zip -o gfx.zip
+          unzip -q gfx.zip
+          g++ -std=c++17 -Wall -Wextra -fsanitize=address,undefined -DPROGMEM= -Iinclude -Itools/host_stubs \
+            -IAdafruit-GFX-Library-1.13.0 host_tests/ui_tests.cpp src/ui.cpp src/radar_view.cpp src/canvas8.cpp \
+            src/settings.cpp src/tracker.cpp src/detector.cpp src/calibration.cpp -o host_tests/ui_run
+          host_tests/ui_run
+      - name: Web app script parses, and the packed copy matches web/index.html
+        run: |
+          python3 - <<'EOF'
+          import gzip, re
+          html = open("web/index.html", "rb").read()
+          open("/tmp/app.js", "wb").write(re.search(rb"<script>(.*)</script>", html, re.S).group(1))
+          packed = bytes(int(b, 16) for b in re.findall(r"0x([0-9a-f]{2})", open("include/web_page.h").read().split("{", 1)[1]))
+          assert gzip.decompress(packed) == html, "include/web_page.h is out of date: run python3 tools/embed_web.py"
+          EOF
+          node --check /tmp/app.js
 
   firmware:
     runs-on: ubuntu-latest
@@ -34,7 +54,45 @@ jobs:
       - run: pip install -U platformio
       - name: Compile
         run: pio run
+      - name: Collect the two .bin files
+        run: |
+          mkdir dist
+          cp .pio/build/cyd/firmware.factory.bin dist/cyd-human-detector-full.bin
+          cp .pio/build/cyd/firmware.bin dist/cyd-human-detector-update.bin
+          ls -l dist
       - uses: actions/upload-artifact@v4
         with:
           name: cyd-human-detector-firmware
-          path: .pio/build/cyd/firmware.bin
+          path: dist/*.bin
+      - name: Smoke test in QEMU
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          sudo apt-get install -y -q libsdl2-2.0-0 libslirp0 libgcrypt20 > /dev/null
+          asset=$(gh release view --repo espressif/qemu --json assets \
+            --jq '.assets[].name | select(test("qemu-xtensa-softmmu-.*x86_64-linux-gnu.tar.xz"))' | head -1)
+          gh release download --repo espressif/qemu --pattern "$asset" --dir /tmp
+          mkdir /tmp/qemu-esp && tar -xf "/tmp/$asset" -C /tmp/qemu-esp
+          qemu=$(find /tmp/qemu-esp -name qemu-system-xtensa -type f | head -1)
+          python3 tools/qemu_smoke.py "$qemu" dist/cyd-human-detector-full.bin
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [host-tests, firmware]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: cyd-human-detector-firmware
+          path: dist
+      - name: The tag matches the firmware version
+        run: |
+          version=$(sed -n 's/#define FW_VERSION "\(.*\)"/\1/p' include/firmware_image.h)
+          test "v$version" = "${GITHUB_REF_NAME}" || { echo "Tag ${GITHUB_REF_NAME} but FW_VERSION is $version"; exit 1; }
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "${GITHUB_REF_NAME}" dist/*.bin --title "Human Detector ${GITHUB_REF_NAME}" \
+            --notes "**Update over Wi-Fi or SD card:** cyd-human-detector-update.bin. **First install, or from version 1.x (USB):** cyd-human-detector-full.bin, flashed at 0x0. See the README."

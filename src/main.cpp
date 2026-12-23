@@ -1,376 +1,308 @@
-// Human Detector: a 24 GHz radar on the ESP32-2432S028R "Cheap Yellow Display".
-//   Ai-Thinker RD-03D or HLK-LD2450: up to 3 people, each shown where they are, with trails.
-//   HLK-LD2410B: one person's distance (it can't tell direction).
-// The firmware works out which one is connected.
+// Human Detector: an RD-03D or LD2450 24 GHz radar on the ESP32-2432S028R "Cheap Yellow Display".
 //
-// A radar-style screen: a green fan showing the radar's field of view, an expanding ping, and red
-// dots for the people it detects. Beeps when someone arrives and logs arrivals/departures to the
-// SD card.
+// A radar-style screen shows up to 3 people where they are, numbered, with trails. Tracking and
+// filtering turn the radar's jittery raw reports into steady people (tracker.h). It beeps and
+// lights the LED when someone arrives, logs visits to the SD card, and has settings on the touch
+// screen and in a web app (its own Wi-Fi hotspot, or your home Wi-Fi). Firmware updates install
+// from the web app or from a .bin on the SD card.
 //
-//   Tap screen          LED on the back: off > red > green > blue > yellow     (remembered)
-//   Double-tap screen   RD-03D: trails on / off. LD2410B: "moving only" mode   (remembered)
-//   Hold screen         brightness 100/50/20%                                  (remembered)
-//   BOOT button         fix inverted colors                                    (remembered)
-//   Hold BOOT 2 s       LD2410B: learn the room: ignore what's in view now     (remembered)
-//   SD card             detector/config.txt settings, detector/log.csv log (optional)
+//   Gear (top right)    settings
+//   Tap a person        what they are, and "ignore this spot"
+//   Double-tap          trails on / off
+//   BOOT button         back (on the radar page: fix inverted colors)
+//   Hold BOOT 3 s       touch calibration
 #include <Arduino.h>
 #include <Preferences.h>
-#include <XPT2046_Bitbang.h>
+#include <esp_random.h>
+#include <qrcode.h>
 
+#include "calibration.h"
 #include "detector.h"
+#include "firmware_image.h"
+#include "net.h"
+#include "ota.h"
+#include "outputs.h"
 #include "pins.h"
 #include "radar.h"
+#include "radar_view.h"
 #include "screen.h"
+#include "settings.h"
 #include "storage.h"
+#include "touch.h"
+#include "tracker.h"
+#include "ui.h"
 
 namespace {
 
-// When this firmware was compiled, e.g. "Firmware built Nov 22 2026 20:31": shown on the start-up
-// screen and in the Serial Monitor, so it's easy to see which version is on the board.
-const char kBuildLine[] = "Firmware built " __DATE__ " " __TIME__;
-
-Settings gSettings;
+Settings gSettings;  // the live settings
+Settings gApplied;   // what the hardware was last set up for
+bool gSettingsDirty = false;
+bool gSavePending = false;
+uint32_t gSaveDueMs = 0;
 Preferences gPrefs;
-PresenceTracker gTracker;
-XPT2046_Bitbang gTouch(Pin::TouchMosi, Pin::TouchMiso, Pin::TouchClk, Pin::TouchCs);
+char gText[6144];  // config text: formatting, reading config.txt (main loop only)
 
-const uint8_t kBrightness[] = {255, 128, 50};
-constexpr uint16_t kTouchPressure = 300;  // XPT2046 pressure reading that counts as a touch
-
-int gLedChoice = 0;        // the LED's color: 0 off, then red, green, blue, yellow
-bool gInvert = false;
-bool gMovingOnly = false;  // LD2410B: ignore still targets (metal and furniture never move)
-bool gTrails = true;       // RD-03D / LD2450: trails behind people
-uint8_t gBrightnessIndex = 0;
-Background gBackground;    // learned with "learn the room"
-
-DistanceFilter gFilter;
+ui::Ui gUi;
+PersonTracker gTracker;
+TrackerConfig gTrackerCfg;
+PresenceTracker gPresence;
+VisitHistory gHistory;
+view::Anim gAnim;
+Person gPeople[PersonTracker::kMaxPeople];
+int gPeopleCount = 0;
+uint16_t gNearestCm = 0;
+uint8_t gHere = 0;  // people who count for the alert
+bool gNewReport = false;
 uint32_t gLastFrames = 0;
-uint16_t gDistanceCm = 0;  // smoothed distance to the person (0 = nobody)
-Targets gTargets;          // LD2410B
-TrackingReading gTracks;   // RD-03D / LD2450 (mirrored if config.txt says so)
+bool gWasConnected = false;
 
-// A short message over the fan after a tap.
-const char* gNoticeTitle = nullptr;
-const char* gNoticeLine = nullptr;
-uint32_t gNoticeUntilMs = 0;
+TouchCal gCal;
+bool gCalStored = false;
 
-void notice(const char* title, const char* line, uint32_t now) {
-  gNoticeTitle = title;
-  gNoticeLine = line;
-  gNoticeUntilMs = now + 2500;
+uint32_t gBootMs = 0;
+bool gConfirmed = false;
+uint32_t gLastActivityMs = 0;
+bool gDimmed = false;
+uint8_t gBacklight = 255;  // what the backlight is set to (255 = not set yet)
+bool gSwallowTouch = false;
+bool gForceFull = false;
+uint32_t gLastPublishMs = 0;
+uint32_t gLastFrameMs = 0;
+storage::UpdateFile gSdUpdate;
+
+// The hotspot's QR code ("WIFI:..." for phone cameras)
+uint8_t gQr[57 * 57];
+int gQrSize = 0;
+char gQrFor[96] = "";
+
+constexpr uint32_t kSaveDelayMs = 1500;  // settings are saved this long after the last change
+
+// ------------------------------------------------------------------ settings
+
+uint32_t randomWord() { return esp_random(); }
+
+void saveSettings() {
+  gSavePending = false;
+  formatSettings(gSettings, kFormatSecrets, gText, sizeof(gText));
+  gPrefs.putString("cfg", gText);
+  if (storage::status() == storage::Status::Ready) {
+    size_t len = formatSettings(gSettings, kFormatComments, gText, sizeof(gText));
+    if (len < sizeof(gText) && storage::writeConfig(gText)) gPrefs.putUInt("cfghash", textHash(gText, len));
+  }
 }
 
-// ------------------------------------------------------------------ LED + beeps
+// Settings from the old version (before 2.0), which kept a few things in flash by themselves.
+void migrateOldPrefs() {
+  if (!gPrefs.isKey("invert") && !gPrefs.isKey("bright") && !gPrefs.isKey("led")) return;
+  gSettings.invertColors = gPrefs.getBool("invert", false);
+  gSettings.trails = gPrefs.getBool("trails", true);
+  static const uint8_t kOldBrightness[] = {100, 50, 20};
+  gSettings.brightness = kOldBrightness[gPrefs.getUChar("bright", 0) % 3];
+  uint8_t led = gPrefs.getUChar("led", 0) % 5;  // off, red, green, blue, yellow
+  if (led) {
+    gSettings.ledMode = LedMode::Solid;
+    gSettings.ledColor = (uint8_t)(led - 1);
+  }
+  for (const char* key : {"invert", "trails", "bright", "led", "moving", "bgok", "bgmov", "bgstill"}) gPrefs.remove(key);
+  Serial.println("Settings from the previous version moved over");
+}
 
-// The RGB LED on the back: three LEDs (red IO4, green IO16, blue IO17) that light when their pin
-// is LOW (HIGH with led_invert = on). A lit one is dimmed with PWM, so together they can mix
-// colors; one that's off is held at a steady level instead, since PWM can leave a faint glow.
-const int kLedPins[3] = {Pin::LedRed, Pin::LedGreen, Pin::LedBlue};
-bool gLedPwm[3] = {false, false, false};
-uint32_t gLedShown = 0xFFFFFFFF;  // the color showing now (none yet)
+void markChanged() {
+  gSettingsDirty = true;
+  gSavePending = true;
+  gSaveDueMs = millis() + kSaveDelayMs;
+}
 
-void setLedChannel(int i, uint8_t level) {
-  const int pin = kLedPins[i];
-  const bool lowIsOn = !gSettings.ledInvert;
-  if (level == 0) {
-    if (gLedPwm[i]) {
-      ledcDetach(pin);
-      gLedPwm[i] = false;
+// Puts the hardware in line with the settings, after they changed.
+void applySettings() {
+  const Settings& a = gApplied;
+  const Settings& b = gSettings;
+  if (a.rotation != b.rotation) {
+    screen::setRotation(b.rotation);
+    touch::setCalibration(gCal, b.rotation);
+    gForceFull = true;
+  }
+  if (a.invertColors != b.invertColors) screen::setInvert(b.invertColors);
+  if (a.theme != b.theme) {
+    view::setTheme(b.theme);
+    gForceFull = true;
+  }
+  if (a.wifiMode != b.wifiMode || strcmp(a.wifiSsid, b.wifiSsid) || strcmp(a.wifiPassword, b.wifiPassword) ||
+      strcmp(a.hotspotPassword, b.hotspotPassword) || strcmp(a.hostname, b.hostname) ||
+      strcmp(a.webPassword, b.webPassword) || strcmp(a.timezone, b.timezone)) {
+    net::configure(b);
+  }
+  gTrackerCfg = trackerConfigFrom(b);
+  gApplied = gSettings;
+  gSettingsDirty = false;
+}
+
+// ------------------------------------------------------------------ screens outside the UI
+
+void showMessage(const char* title, const char* line1, const char* line2 = nullptr, int percent = -1,
+                 bool problem = false) {
+  if (!screen::ready()) return;
+  view::drawMessage(screen::canvas(), title, line1, line2, percent, problem);
+  screen::present();
+}
+
+[[noreturn]] void restartNow(const char* why) {
+  if (gSavePending) saveSettings();
+  showMessage(why, "Restarting...");
+  Serial.printf("%s: restarting\n", why);
+  delay(800);
+  ESP.restart();
+  for (;;) {
+  }
+}
+
+void factoryReset() {
+  showMessage("Resetting", "All settings back to new");
+  gPrefs.remove("cfg");
+  gPrefs.remove("cfghash");
+  gPrefs.remove("sdskip");
+  gSettings = Settings();
+  makeHotspotPassword(gSettings.hotspotPassword, randomWord);
+  saveSettings();
+  restartNow("Settings reset");
+}
+
+void installFromSd() {
+  if (!gSdUpdate.found) return;
+  char line[64];
+  snprintf(line, sizeof(line), "Version %s from the SD card", gSdUpdate.info.version);
+  showMessage("Installing update", line, "Don't unplug it", 0);
+  ota::UpdateSink sink;
+  FirmwareStream fs(sink);
+  struct Ctx {
+    FirmwareStream* fs;
+    const char* line;
+  } ctx = {&fs, line};
+  bool read = storage::streamFile(
+      gSdUpdate.path, [](const uint8_t* d, size_t n, void* c) { return static_cast<Ctx*>(c)->fs->write(d, n); }, &ctx,
+      [](int percent, void* c) {
+        if (percent % 2 == 0) showMessage("Installing update", static_cast<Ctx*>(c)->line, "Don't unplug it", percent);
+      });
+  bool ok = read && fs.finish();
+  if (ok) {
+    storage::markInstalled(gSdUpdate.path);
+    restartNow("Update installed");
+  }
+  if (!fs.failed()) fs.abort();
+  Serial.printf("SD update failed: %s\n", read ? fs.message() : "couldn't read the file");
+  showMessage("Update didn't install", read ? fs.message() : "Couldn't read the file", "Nothing was changed", -1, true);
+  delay(4000);
+  gForceFull = true;
+}
+
+void offerSdUpdate(bool askedFor, uint32_t now) {
+  if (gSdUpdate.found && compareVersions(gSdUpdate.info.version, FW_VERSION) != 0) {
+    char line1[48], line2[48];
+    snprintf(line1, sizeof(line1), "Version %s (this is %s)", gSdUpdate.info.version, FW_VERSION);
+    snprintf(line2, sizeof(line2), "%s", gSdUpdate.name);
+    gUi.confirm("Update on the SD card", line1, line2, "Install", ui::Action::InstallSdUpdate, false);
+  } else if (askedFor) {
+    if (storage::status() != storage::Status::Ready) {
+      gUi.toast("No SD card", now);
+    } else if (gSdUpdate.found) {
+      gUi.toast("The SD card has this same version", now);
+    } else if (gSdUpdate.problem) {
+      gUi.toast(imageCheckMessage(gSdUpdate.check), now);
+    } else {
+      gUi.toast("No update .bin on the SD card", now);
     }
-    pinMode(pin, OUTPUT);
-    digitalWrite(pin, lowIsOn ? HIGH : LOW);
-  } else {
-    if (!gLedPwm[i]) {
-      ledcAttach(pin, 5000, 8);
-      gLedPwm[i] = true;
+  }
+}
+
+// ------------------------------------------------------------------ radar and presence
+
+void handleRadar(uint32_t now) {
+  bool connected = radar::connected(now);
+  if (!connected && gWasConnected) gTracker.reset();
+  gWasConnected = connected;
+  uint32_t frames = radar::frameCount();
+  if (connected && frames != gLastFrames) {
+    gLastFrames = frames;
+    const TrackingReading& r = radar::latest();
+    Detection d[kMaxTracks];
+    int n = 0;
+    for (const Track& t : r.tracks) {
+      if (!t.valid) continue;
+      d[n].xMm = gSettings.mirror ? (int16_t)-t.xMm : t.xMm;
+      d[n].yMm = t.yMm;
+      d[n].speedCmS = t.speedCmS;
+      n++;
     }
-    ledcWrite(pin, lowIsOn ? 255 - level : level);
+    gTracker.update(d, n, now, gTrackerCfg);
+    gNewReport = true;
   }
-}
 
-void showLed(uint32_t rgb) {
-  if (rgb == gLedShown) return;
-  gLedShown = rgb;
-  uint8_t level[3];
-  ledLevels(rgb, gSettings.ledBrightness, level[0], level[1], level[2]);
-  for (int i = 0; i < 3; i++) setLedChannel(i, level[i]);
-}
-
-void beginLed() {
-  gLedShown = 0xFFFFFFFF;  // (again after config.txt: led_invert may have changed)
-  showLed(0x000000);
-}
-
-int gBeepsLeft = 0;
-uint32_t gNextBeepMs = 0;
-
-void startBeeps() {
-  if (gSettings.beepCount == 0) return;
-  gBeepsLeft = gSettings.beepCount;
-  gNextBeepMs = millis();
-}
-
-void serviceBeeps(uint32_t now) {
-  if (gBeepsLeft <= 0 || (int32_t)(now - gNextBeepMs) < 0) return;
-  tone(Pin::Speaker, gSettings.beepHz, 110);
-  gBeepsLeft--;
-  gNextBeepMs = now + 230;
-}
-
-// ------------------------------------------------------------------ learn the room
-//
-// 5 s to step away, 10 s measuring what the radar sees per distance (engineering mode), then the
-// trigger levels go into the radar and the background is kept here too (some radars won't accept
-// every level).
-
-constexpr uint32_t kCountdownMs = 5000, kMeasureMs = 10000, kResultMs = 8000;
-constexpr uint32_t kMinSamples = 20;  // the radar sends ~10 reports a second
-
-struct Learning {
-  bool active = false;
-  view::Learn::Phase phase = view::Learn::Phase::Countdown;
-  uint32_t phaseStartMs = 0;
-  Background bg;
-  uint32_t samples = 0;
-  uint32_t lastFrames = 0;
-  bool engineeringOn = false;
-  bool ok = false;
-  bool forgot = false;
-  int gatesSaved = 0;
-} gLearn;
-
-void saveBackground() {
-  gPrefs.putBool("bgok", gBackground.learned);
-  gPrefs.putBytes("bgmov", gBackground.moving, kMaxGates);
-  gPrefs.putBytes("bgstill", gBackground.still, kMaxGates);
-}
-
-void loadBackground() {
-  gBackground.learned = gPrefs.getBool("bgok", false);
-  if (!gBackground.learned) return;
-  if (gPrefs.getBytes("bgmov", gBackground.moving, kMaxGates) != kMaxGates ||
-      gPrefs.getBytes("bgstill", gBackground.still, kMaxGates) != kMaxGates) {
-    gBackground = Background();
-  }
-}
-
-// Time in the current phase. Signed, because the radar steps keep the board busy for a second or
-// two, so a "now" read before them can be earlier than the phase start.
-uint32_t phaseElapsed(uint32_t now) {
-  int32_t elapsed = (int32_t)(now - gLearn.phaseStartMs);
-  return elapsed > 0 ? (uint32_t)elapsed : 0;
-}
-
-view::Learn learnView(uint32_t now) {
-  view::Learn v;
-  v.phase = gLearn.phase;
-  v.nowMs = now;
-  v.ok = gLearn.ok;
-  v.forgot = gLearn.forgot;
-  v.gatesSaved = gLearn.gatesSaved;
-  v.feet = gSettings.useFeet;
-  uint32_t elapsed = phaseElapsed(now);
-  if (gLearn.phase == view::Learn::Phase::Countdown) {
-    v.secondsLeft = (int)((kCountdownMs - (elapsed < kCountdownMs ? elapsed : kCountdownMs) + 999) / 1000);
-  } else if (gLearn.phase == view::Learn::Phase::Measuring) {
-    uint32_t left = elapsed < kMeasureMs ? kMeasureMs - elapsed : 0;
-    v.secondsLeft = (int)((left + 999) / 1000);
-    v.progress = elapsed / (float)kMeasureMs;
-  }
-  return v;
-}
-
-void enterPhase(view::Learn::Phase phase) {
-  gLearn.phase = phase;
-  gLearn.phaseStartMs = millis();
-}
-
-// Shows "Saving..." before a step that keeps the board busy for a second or two.
-void showSaving() {
-  enterPhase(view::Learn::Phase::Saving);
-  screen::showLearn(learnView(millis()), true);
-}
-
-void startLearning() {
-  gLearn = Learning();
-  gLearn.active = true;
-  gBeepsLeft = 0;
-  enterPhase(view::Learn::Phase::Countdown);
-  Serial.println("Learn the room: step out of view");
-}
-
-void stopLearning() {
-  if (gLearn.engineeringOn) radar::setEngineering(false);
-  gLearn.active = false;
-}
-
-void finishMeasuring() {
-  showSaving();
-  if (gLearn.engineeringOn) {
-    radar::setEngineering(false);
-    gLearn.engineeringOn = false;
-  }
-  gLearn.ok = gLearn.samples >= kMinSamples;
-  if (gLearn.ok) {
-    gLearn.bg.learned = true;
-    uint8_t moving[kMaxGates], still[kMaxGates];
-    learnedSensitivity(gLearn.bg, moving, still);
-    gLearn.gatesSaved = radar::writeSensitivity(moving, still);
-    gBackground = gLearn.bg;
-    saveBackground();
-  }
-  Serial.printf("Learn the room: %lu reports, %s, %d of 9 gates saved in the radar\n", (unsigned long)gLearn.samples,
-                gLearn.ok ? "learned" : "FAILED (no per-distance data from the radar)", gLearn.gatesSaved);
-  enterPhase(view::Learn::Phase::Done);
-}
-
-// Back to the radar's factory trigger levels, and nothing filtered here.
-void forgetRoom() {
-  showSaving();
-  if (gLearn.engineeringOn) {
-    radar::setEngineering(false);
-    gLearn.engineeringOn = false;
-  }
-  Background none;
-  uint8_t moving[kMaxGates], still[kMaxGates];
-  learnedSensitivity(none, moving, still);  // = factory levels
-  gLearn.gatesSaved = radar::writeSensitivity(moving, still);
-  gBackground = Background();
-  saveBackground();
-  gLearn.forgot = true;
-  gLearn.ok = true;
-  Serial.println("Learn the room: forgotten, factory levels restored");
-  enterPhase(view::Learn::Phase::Done);
-}
-
-void serviceLearning(uint32_t now) {
-  uint32_t elapsed = phaseElapsed(now);
-  switch (gLearn.phase) {
-    case view::Learn::Phase::Countdown:
-      if (elapsed >= kCountdownMs) {
-        enterPhase(view::Learn::Phase::Measuring);
-        screen::showLearn(learnView(millis()), true);         // before the radar switch (~1 s)
-        gLearn.engineeringOn = radar::setEngineering(true);  // per-distance energy
-        gLearn.lastFrames = radar::frameCount();
-        enterPhase(view::Learn::Phase::Measuring);           // the 10 s start now
-      }
-      break;
-    case view::Learn::Phase::Measuring: {
-      uint32_t frames = radar::frameCount();
-      if (frames != gLearn.lastFrames) {
-        gLearn.lastFrames = frames;
-        const RadarReading& r = radar::latest();
-        if (r.engineering) {
-          addToBackground(gLearn.bg, r);
-          gLearn.samples++;
-        }
-      }
-      if (elapsed >= kMeasureMs) finishMeasuring();
-      break;
+  gPeopleCount = gTracker.people(gPeople, PersonTracker::kMaxPeople);
+  gNearestCm = 0;
+  gHere = 0;
+  int zone = -1;
+  for (int i = 0; i < gPeopleCount; i++) {
+    if (!view::counts(gPeople[i], gSettings)) continue;
+    gHere++;
+    if (!gNearestCm || gPeople[i].distanceCm() < gNearestCm) {
+      gNearestCm = gPeople[i].distanceCm();
+      zone = gPeople[i].alertZone;
     }
-    case view::Learn::Phase::Saving:
-      break;
-    case view::Learn::Phase::Done:
-      if (elapsed >= kResultMs) gLearn.active = false;
-      break;
   }
-  if (gLearn.active) screen::showLearn(learnView(millis()), false);
+  using E = PresenceTracker::Event;
+  E event = gPresence.update(gNearestCm > 0, gNearestCm, now, gSettings.clearSeconds * 1000UL);
+  char when[24];
+  net::timeText(when, sizeof(when));
+  if (event == E::Arrived) {
+    outputs::beep(gSettings, gSettings.beepCount);
+    gLastActivityMs = now;
+    char shortWhen[20];
+    snprintf(shortWhen, sizeof(shortWhen), "%.16s", when);  // without the seconds
+    gHistory.arrived(now / 1000, shortWhen, gNearestCm, gHere);
+  } else if (event == E::Left) {
+    gHistory.left(now / 1000);
+  } else if (gPresence.present()) {
+    gHistory.update(now / 1000, gNearestCm, gHere);
+  }
+  if (event != E::None) {
+    uint32_t duration = event == E::Left ? (gPresence.lastSeenMs() - gPresence.visitStartMs()) / 1000 : 0;
+    char row[128];
+    formatLogRow(row, sizeof(row), when, now / 1000, event, gHere, gNearestCm, gPresence.closestCm(), duration, zone);
+    Serial.print(row);
+    if (gSettings.logToSd) storage::appendLog(row);
+  }
 }
 
-// ------------------------------------------------------------------ touch + BOOT button
+// ------------------------------------------------------------------ input
 
-bool gTouchDown = false;
-bool gHoldHandled = false;
-uint32_t gTouchStartMs = 0;
 uint32_t gLastTouchPollMs = 0;
-bool gTapPending = false;  // waiting to see if a second tap follows
-uint32_t gTapReleaseMs = 0;
-constexpr uint32_t kDoubleTapMs = 400;
-
-void onTap(uint32_t now) {
-  if (gLearn.active) {
-    if (gLearn.phase == view::Learn::Phase::Countdown || gLearn.phase == view::Learn::Phase::Measuring ||
-        gLearn.phase == view::Learn::Phase::Done) {
-      stopLearning();
-    }
-    return;
-  }
-  // Next LED color
-  static const char* const kTitles[kLedChoices] = {"LED OFF", "LED RED", "LED GREEN", "LED BLUE", "LED YELLOW"};
-  gLedChoice = (gLedChoice + 1) % kLedChoices;
-  gPrefs.putUChar("led", (uint8_t)gLedChoice);
-  notice(kTitles[gLedChoice], "Tap again for the next color", now);
-}
-
-void onDoubleTap(uint32_t now) {
-  if (gLearn.active) {
-    if (gLearn.phase == view::Learn::Phase::Countdown) forgetRoom();
-    return;
-  }
-  if (radar::kind() == RadarKind::Tracking) {
-    gTrails = !gTrails;
-    gPrefs.putBool("trails", gTrails);
-    notice(gTrails ? "TRAILS ON" : "TRAILS OFF", nullptr, now);
-    return;
-  }
-  gMovingOnly = !gMovingOnly;
-  gPrefs.putBool("moving", gMovingOnly);
-  if (gMovingOnly) {
-    notice("MOVING ONLY", "Still things are ignored", now);
-  } else {
-    notice("ALL TARGETS", "Still people count again", now);
-  }
-}
 
 void handleTouch(uint32_t now) {
-  if (gTapPending && now - gTapReleaseMs > kDoubleTapMs) {
-    gTapPending = false;
-    onTap(now);
-  }
-  if (now - gLastTouchPollMs < 25) return;  // bit-banged reads take ~1 ms, so poll gently
+  if (now - gLastTouchPollMs < 25) return;
   gLastTouchPollMs = now;
-
-  bool pressed = gTouch.getTouch().zRaw >= kTouchPressure;
-  if (pressed && !gTouchDown) {
-    gTouchDown = true;
-    gHoldHandled = false;
-    gTouchStartMs = now;
-  } else if (pressed && gTouchDown) {
-    if (!gHoldHandled && !gLearn.active && now - gTouchStartMs >= 800) {  // hold: next brightness level
-      gHoldHandled = true;
-      gTapPending = false;
-      gBrightnessIndex = (gBrightnessIndex + 1) % sizeof(kBrightness);
-      screen::setBrightness(kBrightness[gBrightnessIndex]);
-      gPrefs.putUChar("bright", gBrightnessIndex);
-    }
-  } else if (!pressed && gTouchDown) {
-    gTouchDown = false;
-    if (!gHoldHandled && now - gTouchStartMs >= 40) {
-      if (gTapPending && now - gTapReleaseMs <= kDoubleTapMs) {
-        gTapPending = false;
-        onDoubleTap(now);
-      } else {
-        gTapPending = true;
-        gTapReleaseMs = now;
-      }
-    }
+  touch::Reading r = touch::read();
+  if (r.down) gLastActivityMs = now;
+  int percent;
+  if (net::updating(percent)) return;
+  if (gSwallowTouch) {  // the touch that woke the screen does nothing else
+    if (!r.down) gSwallowTouch = false;
+    return;
   }
+  if (gDimmed && r.down) {
+    gSwallowTouch = true;
+    return;
+  }
+  gUi.touch(r.down, r.x, r.y, r.rawX, r.rawY, now);
 }
 
-bool gBootDown = false;
-bool gBootHandled = false;
+bool gBootDown = false, gBootHandled = false;
 uint32_t gBootChangedMs = 0;
 
 void handleBootButton(uint32_t now) {
   bool down = digitalRead(Pin::BootButton) == LOW;
-  if (down && gBootDown && !gBootHandled && now - gBootChangedMs >= 2000) {  // held 2 s
+  if (down && gBootDown && !gBootHandled && now - gBootChangedMs >= 3000) {  // held 3 s
     gBootHandled = true;
-    if (radar::kind() == RadarKind::Tracking) {
-      notice("NOT NEEDED", "Learn the room is for the LD2410B", now);
-    } else if (!gLearn.active) {
-      startLearning();
-    }
+    gUi.startCalibration(false);
   }
   if (down == gBootDown || now - gBootChangedMs < 50) return;  // debounce
   uint32_t heldMs = now - gBootChangedMs;
@@ -378,155 +310,477 @@ void handleBootButton(uint32_t now) {
   gBootChangedMs = now;
   if (down) {
     gBootHandled = false;
-  } else if (!gBootHandled && heldMs < 1000) {  // short press: fix inverted colors
-    gInvert = !gInvert;
-    screen::setInvert(gInvert);
-    gPrefs.putBool("invert", gInvert);
+    gLastActivityMs = now;
+  } else if (!gBootHandled && heldMs < 1000) {
+    if (gUi.calibrating()) {
+      gUi.cancelCalibration();
+    } else if (!gUi.onRadar()) {
+      gUi.back();
+    } else {  // the radar page: fix inverted colors (some board revisions)
+      gSettings.invertColors = !gSettings.invertColors;
+      markChanged();
+    }
   }
 }
 
-// ------------------------------------------------------------------ presence
-
-void logEvent(PresenceTracker::Event event, uint32_t now, uint8_t state, uint16_t distanceCm) {
-  uint32_t duration = event == PresenceTracker::Event::Left ? (gTracker.lastSeenMs() - gTracker.visitStartMs()) / 1000 : 0;
-  char row[96];
-  formatLogRow(row, sizeof(row), now / 1000, event, distanceCm, gTracker.closestCm(), duration, state);
-  Serial.print(row);
-  if (gSettings.logToSd) storage::appendLog(row);
+void handleUiActions(uint32_t now) {
+  ui::Action a;
+  while (gUi.takeAction(a)) {
+    switch (a) {
+      case ui::Action::SettingsChanged:
+        markChanged();
+        break;
+      case ui::Action::TestBeep:
+        outputs::beep(gSettings, 1);
+        break;
+      case ui::Action::CalibrationDone:
+        gCal = gUi.newCalibration();
+        gCalStored = true;
+        gPrefs.putBytes("tcal", &gCal, sizeof(gCal));
+        touch::setCalibration(gCal, gSettings.rotation);
+        Serial.printf("Touch calibrated: x = %.4f rx %+.4f ry %+.1f, y = %.4f rx %+.4f ry %+.1f\n", gCal.a, gCal.b,
+                      gCal.c, gCal.d, gCal.e, gCal.f);
+        break;
+      case ui::Action::CalibrationCancelled:
+        break;
+      case ui::Action::InstallSdUpdate:
+        installFromSd();
+        break;
+      case ui::Action::CheckSdCard:
+        showMessage("SD card", "Looking for an update...");
+        storage::remount();
+        gSdUpdate = storage::findUpdate();
+        gForceFull = true;
+        offerSdUpdate(true, now);
+        break;
+      case ui::Action::ExportSettings:
+        if (storage::status() != storage::Status::Ready) storage::remount();
+        saveSettings();
+        gUi.toast(storage::status() == storage::Status::Ready ? "Saved to detector/config.txt" : "No SD card", now);
+        break;
+      case ui::Action::ForgetWifi:
+        gSettings.wifiSsid[0] = '\0';
+        gSettings.wifiPassword[0] = '\0';
+        if (gSettings.wifiMode == WifiMode::Home) gSettings.wifiMode = WifiMode::Hotspot;
+        markChanged();
+        break;
+      case ui::Action::NewHotspotPassword:
+        makeHotspotPassword(gSettings.hotspotPassword, randomWord);
+        markChanged();
+        gUi.toast("New hotspot password set", now);
+        break;
+      case ui::Action::Restart:
+        restartNow("Restart");
+      case ui::Action::FactoryReset:
+        factoryReset();
+        break;
+      case ui::Action::ClearHistory:
+        gHistory = VisitHistory();
+        break;
+      default:
+        break;
+    }
+  }
 }
 
-screen::View buildView(uint32_t now) {
-  screen::View v;
-  v.radarConnected = radar::connected(now);
-  v.kind = radar::kind();
-  v.tracks = gTracks;
-  v.trails = gTrails;
-  v.ledChoice = (uint8_t)gLedChoice;
+void handleNetMessages(uint32_t now) {
+  net::Message m;
+  while (net::receive(m)) {
+    switch (m.command) {
+      case net::Command::Set: {
+        char why[80];
+        if (applySetting(m.key, m.value, gSettings, why, sizeof(why)) == ConfigLine::Applied) {
+          markChanged();
+        } else {
+          Serial.printf("Web app: %s = %s ignored: %s\n", m.key, m.value, why);
+        }
+        break;
+      }
+      case net::Command::Restart:
+        restartNow("Restart");
+      case net::Command::FactoryReset:
+        factoryReset();
+        break;
+      case net::Command::ClearHistory:
+        gHistory = VisitHistory();
+        break;
+      case net::Command::TestBeep:
+        outputs::beep(gSettings, 1);
+        break;
+      case net::Command::NewHotspotPassword:
+        makeHotspotPassword(gSettings.hotspotPassword, randomWord);
+        markChanged();
+        gUi.toast("New hotspot password set", now);
+        break;
+    }
+  }
+}
+
+// ------------------------------------------------------------------ outputs
+
+void updateLed(uint32_t now) {
+  outputs::LedState state = !radar::connected(now)  ? outputs::LedState::NoRadar
+                            : gPresence.present() ? outputs::LedState::Person
+                                                  : outputs::LedState::Clear;
+  outputs::showLed(gSettings, state, now);
+}
+
+void updateBacklight(uint32_t now) {
+  bool idle = gSettings.dimAfterS > 0 && !gPresence.present() && gUi.onRadar() &&
+              now - gLastActivityMs > gSettings.dimAfterS * 1000UL;
+  uint8_t level = idle ? gSettings.dimBrightness : gSettings.brightness;
+  gDimmed = idle;
+  if (level != gBacklight) {
+    gBacklight = level;
+    screen::setBrightness(level);
+  }
+}
+
+// ------------------------------------------------------------------ what's shown
+
+uint8_t* gQrTarget = nullptr;
+int* gQrSizeTarget = nullptr;
+void captureQr(esp_qrcode_handle_t qr) {
+  int size = esp_qrcode_get_size(qr);
+  if (size > 57) return;
+  for (int y = 0; y < size; y++) {
+    for (int x = 0; x < size; x++) gQrTarget[y * size + x] = esp_qrcode_get_module(qr, x, y) ? 1 : 0;
+  }
+  *gQrSizeTarget = size;
+}
+
+// "WIFI:" text for phone cameras: \ ; , : " need a backslash.
+void wifiQrText(char* out, size_t len, const char* ssid, const char* password) {
+  auto escape = [](const char* s, char* o, size_t n) {
+    size_t k = 0;
+    for (; *s && k + 2 < n; s++) {
+      if (strchr("\\;,:\"", *s)) o[k++] = '\\';
+      o[k++] = *s;
+    }
+    o[k] = '\0';
+  };
+  char s[72], p[40];
+  escape(ssid, s, sizeof(s));
+  escape(password, p, sizeof(p));
+  snprintf(out, len, "WIFI:T:WPA;S:%s;P:%s;;", s, p);
+}
+
+void updateQr(const net::Info& info) {
+  if (!info.hotspotOn) return;
+  char text[96];
+  wifiQrText(text, sizeof(text), info.hotspotName, gSettings.hotspotPassword);
+  if (!strcmp(text, gQrFor)) return;
+  snprintf(gQrFor, sizeof(gQrFor), "%s", text);
+  gQrTarget = gQr;
+  gQrSizeTarget = &gQrSize;
+  gQrSize = 0;
+  esp_qrcode_config_t cfg = ESP_QRCODE_CONFIG_DEFAULT();
+  cfg.display_func = captureQr;
+  cfg.max_qrcode_version = 10;
+  cfg.qrcode_ecc_level = ESP_QRCODE_ECC_LOW;
+  esp_qrcode_generate(&cfg, text);
+}
+
+void fillStatus(ui::Status& st, uint32_t now) {
+  view::Info& r = st.radar;
+  r.radarConnected = radar::connected(now);
+  r.frames = radar::frameCount();
+  r.linkDrops = radar::dropCount();
+  r.peopleCount = gPeopleCount;
+  memcpy(r.people, gPeople, sizeof(Person) * gPeopleCount);
+  r.rawCount = gTracker.raw(r.raw, PersonTracker::kMaxRaw);
+  r.settings = &gSettings;
+  r.present = gPresence.present();
+  r.visitSeconds = r.present ? (now - gPresence.visitStartMs()) / 1000 : 0;
+  r.visits = gPresence.visits();
+  r.sinceLastSeenS = (now - gPresence.lastSeenMs()) / 1000;
+  r.nearestCm = gNearestCm;
   switch (storage::status()) {
-    case storage::Status::Error: v.sd = view::Sd::Error; break;
-    case storage::Status::Ready: v.sd = gSettings.logToSd ? view::Sd::Logging : view::Sd::LogOff; break;
-    default: v.sd = view::Sd::NoCard; break;
+    case storage::Status::Error: r.sd = view::Sd::Error; break;
+    case storage::Status::Ready: r.sd = gSettings.logToSd ? view::Sd::Logging : view::Sd::LogOff; break;
+    default: r.sd = view::Sd::NoCard; break;
   }
-  v.useFeet = gSettings.useFeet;
-  v.alertCm = gSettings.alertCm;
-  v.targets = gTargets;
-  v.targetCm = gDistanceCm;
-  v.movingOnly = gMovingOnly;
-  v.roomLearned = gBackground.learned;
-  v.present = gTracker.present();
-  v.visitSeconds = gTracker.present() ? (now - gTracker.visitStartMs()) / 1000 : 0;
-  v.visits = gTracker.visits();
-  v.sinceLastSeenS = (now - gTracker.lastSeenMs()) / 1000;
-  v.frames = radar::frameCount();
-  v.linkDrops = radar::dropCount();
-  if ((int32_t)(gNoticeUntilMs - now) > 0) {
-    v.noticeTitle = gNoticeTitle;
-    v.noticeLine = gNoticeLine;
+
+  net::Info w = net::info();
+  updateQr(w);
+  switch (w.state) {
+    case net::State::Off:
+      r.wifi = view::Wifi::Off;
+      snprintf(st.wifiLine, sizeof(st.wifiLine), "Off");
+      break;
+    case net::State::Hotspot:
+      r.wifi = view::Wifi::Hotspot;
+      snprintf(st.wifiLine, sizeof(st.wifiLine), "Hotspot on, %d phone%s", w.hotspotClients,
+               w.hotspotClients == 1 ? "" : "s");
+      break;
+    case net::State::Connecting:
+      r.wifi = view::Wifi::Connecting;
+      snprintf(st.wifiLine, sizeof(st.wifiLine), "Joining %s...", w.ssid);
+      break;
+    case net::State::Connected:
+      r.wifi = view::Wifi::Connected;
+      snprintf(st.wifiLine, sizeof(st.wifiLine), "On %s", w.ssid);
+      break;
+    case net::State::Failed:
+      r.wifi = view::Wifi::Failed;
+      snprintf(st.wifiLine, sizeof(st.wifiLine), "Can't reach %s", w.ssid);
+      break;
   }
-  return v;
+  if (w.state == net::State::Connected) {
+    snprintf(r.wifiText, sizeof(r.wifiText), "%s", w.ip);
+    snprintf(st.webAddress, sizeof(st.webAddress), "%s.local", w.hostname);
+    snprintf(st.ipAddress, sizeof(st.ipAddress), "%s", w.hotspotOn ? w.hotspotIp : w.ip);
+  } else if (w.hotspotOn) {
+    snprintf(st.webAddress, sizeof(st.webAddress), "%s", w.hotspotIp);
+    snprintf(st.ipAddress, sizeof(st.ipAddress), "%s", w.hotspotIp);
+  }
+  st.hotspotOn = w.hotspotOn;
+  snprintf(st.hotspotName, sizeof(st.hotspotName), "%s", w.hotspotName);
+  snprintf(st.hotspotPassword, sizeof(st.hotspotPassword), "%s", gSettings.hotspotPassword);
+  st.qr = gQrSize ? gQr : nullptr;
+  st.qrSize = gQrSize;
+  net::clockText(r.clock, sizeof(r.clock));
+
+  st.batteryReading = outputs::batteryValid();
+  st.batteryVolts = outputs::batteryVolts();
+  st.batteryPercent = outputs::batteryPercent();
+  r.battery = gSettings.battery && st.batteryReading;
+  r.batteryPercent = st.batteryPercent;
+
+  st.version = FW_VERSION;
+  st.built = kFirmwareTag.built;
+  st.sdCard = storage::status() == storage::Status::Ready;
+  st.sdUpdateFound = gSdUpdate.found && compareVersions(gSdUpdate.info.version, FW_VERSION) != 0;
+  snprintf(st.sdUpdateVersion, sizeof(st.sdUpdateVersion), "%s", gSdUpdate.info.version);
+  if (gSdUpdate.problem) {
+    snprintf(st.sdUpdateProblem, sizeof(st.sdUpdateProblem), "%s", imageCheckMessage(gSdUpdate.check));
+  } else if (gSdUpdate.found && !st.sdUpdateFound) {
+    snprintf(st.sdUpdateProblem, sizeof(st.sdUpdateProblem), "Already installed");
+  }
+
+  if (r.radarConnected) {
+    snprintf(st.radarLine, sizeof(st.radarLine), "OK, %.1f reports/s", radar::reportsPerSecond());
+  } else {
+    snprintf(st.radarLine, sizeof(st.radarLine), "Not connected");
+  }
+  uint32_t drops = radar::dropCount();
+  if (drops) {
+    snprintf(st.radarErrors, sizeof(st.radarErrors), "%lu bad, lost %lu times", (unsigned long)radar::badFrames(),
+             (unsigned long)drops);
+  } else {
+    snprintf(st.radarErrors, sizeof(st.radarErrors), "%lu bad, never lost", (unsigned long)radar::badFrames());
+  }
+  st.uptimeS = now / 1000;
+  st.freeHeapKb = ESP.getFreeHeap() / 1024;
+  st.history = &gHistory;
+}
+
+void publish(uint32_t now) {
+  if (gSettings.wifiMode == WifiMode::Off || now - gLastPublishMs < 100) return;
+  gLastPublishMs = now;
+  static net::Snapshot s;
+  s.uptimeMs = now;
+  s.radarConnected = radar::connected(now);
+  s.radarRate = radar::reportsPerSecond();
+  s.frames = radar::frameCount();
+  s.badFrames = radar::badFrames();
+  s.drops = radar::dropCount();
+  s.peopleCount = gPeopleCount;
+  memcpy(s.people, gPeople, sizeof(Person) * gPeopleCount);
+  s.rawCount = gTracker.raw(s.raw, PersonTracker::kMaxRaw);
+  s.clutterCount = gTracker.clutterSpots(s.clutterX, s.clutterY, PersonTracker::kSpots);
+  s.present = gPresence.present();
+  s.nearestCm = gNearestCm;
+  s.visits = gPresence.visits();
+  s.visitSeconds = s.present ? (now - gPresence.visitStartMs()) / 1000 : 0;
+  s.batteryValid = gSettings.battery && outputs::batteryValid();
+  s.batteryVolts = outputs::batteryVolts();
+  s.batteryPercent = outputs::batteryPercent();
+  s.sdCard = storage::status() == storage::Status::Ready;
+  snprintf(s.sdUpdateVersion, sizeof(s.sdUpdateVersion), "%s",
+           gSdUpdate.found && compareVersions(gSdUpdate.info.version, FW_VERSION) != 0 ? gSdUpdate.info.version : "");
+  s.freeHeap = ESP.getFreeHeap();
+  s.settings = gSettings;
+  s.history = gHistory;
+  net::publish(s);
+}
+
+void render(uint32_t now) {
+  if (!screen::frameDue(now) || !screen::ready()) return;
+  Canvas8& c = screen::canvas();
+  int percent;
+  if (net::updating(percent)) {
+    view::drawMessage(c, "Installing update", "Uploading from the web app", "Don't unplug it", percent, false);
+    screen::present();
+    return;
+  }
+  uint32_t dt = gLastFrameMs ? now - gLastFrameMs : 33;
+  gLastFrameMs = now;
+  view::stepTracks(gAnim.tracks, gPeople, gPeopleCount, gNewReport, dt);
+  gNewReport = false;
+  gAnim.nowMs = now;
+  static ui::Status st;  // static: big, and rebuilt every frame anyway
+  st = ui::Status();
+  fillStatus(st, now);
+  gUi.draw(c, st, gAnim, now);
+  screen::present(gForceFull);
+  gForceFull = false;
 }
 
 }  // namespace
 
 void setup() {
   Serial.begin(115200);
-  beginLed();
+  gBootMs = millis();
   pinMode(Pin::BootButton, INPUT_PULLUP);
+  outputs::begin(gSettings);
+  Serial.printf("\nHuman Detector %s (built %s)\n", FW_VERSION, kFirmwareTag.built);
 
+  // Settings: flash first, then config.txt on the SD card if it was edited since.
   gPrefs.begin("detector", false);
-  gLedChoice = gPrefs.getUChar("led", 0) % kLedChoices;
-  gInvert = gPrefs.getBool("invert", false);
-  gMovingOnly = gPrefs.getBool("moving", false);
-  gTrails = gPrefs.getBool("trails", true);
-  gBrightnessIndex = gPrefs.getUChar("bright", 0) % sizeof(kBrightness);
-  loadBackground();
+  String saved = gPrefs.isKey("cfg") ? gPrefs.getString("cfg", "") : String();
+  int line = 0;
+  char why[80] = "";
+  if (saved.length()) {
+    applyConfigText(saved.c_str(), gSettings, &line, why, sizeof(why));
+  } else {
+    migrateOldPrefs();
+  }
+  bool changed = !saved.length();
+  if (!gSettings.hotspotPassword[0]) {
+    makeHotspotPassword(gSettings.hotspotPassword, randomWord);
+    changed = true;
+  }
 
-  // SD card first: config.txt can change the screen rotation.
   storage::Status sd = storage::begin();
-  int configProblems = (sd == storage::Status::Ready) ? storage::loadConfig(gSettings) : 0;
-  beginLed();  // config.txt may say led_invert
+  int configErrors = 0;
+  bool configLoaded = false;
+  if (sd == storage::Status::Ready) {
+    size_t len = 0;
+    if (storage::readConfig(gText, sizeof(gText), len)) {
+      uint32_t hash = textHash(gText, len);
+      if (!gPrefs.isKey("cfghash") || hash != gPrefs.getUInt("cfghash", 0)) {
+        configErrors = applyConfigText(gText, gSettings, &line, why, sizeof(why));
+        configLoaded = true;
+        if (configErrors) {
+          Serial.printf("config.txt: %d line(s) ignored; line %d: %s\n", configErrors, line, why);
+          gPrefs.putUInt("cfghash", hash);  // keep their file as it is so they can fix it
+          formatSettings(gSettings, kFormatSecrets, gText, sizeof(gText));
+          gPrefs.putString("cfg", gText);
+          changed = false;
+        } else {
+          changed = true;  // saved below, which also rewrites config.txt (without any passwords in it)
+        }
+      }
+    } else {
+      changed = true;  // no config.txt yet: write one
+    }
+    gSdUpdate = storage::findUpdate();
+  }
+  if (changed) saveSettings();
+  gApplied = gSettings;
+  gTrackerCfg = trackerConfigFrom(gSettings);
 
-  screen::begin(gSettings.rotation, gInvert, kBrightness[gBrightnessIndex]);
-  const char* sdLine = "No SD card (optional): not logging";
-  screen::Tone sdTone = screen::Tone::Dim;
+  size_t calLen = gPrefs.isKey("tcal") ? gPrefs.getBytes("tcal", &gCal, sizeof(gCal)) : 0;
+  gCalStored = calLen == sizeof(gCal) && touchCalLooksSane(gCal);
+  if (!gCalStored) gCal = TouchCal();
+
+  outputs::begin(gSettings);  // again: led_invert may have changed
+  view::setTheme(gSettings.theme);
+  screen::begin(gSettings.rotation, gSettings.invertColors, gSettings.brightness);
+  gBacklight = gSettings.brightness;
+
+  // Start-up screen
+  view::SplashLine lines[4];
+  int n = 0;
   if (sd == storage::Status::Error) {
-    sdLine = "SD card error: not logging";
-    sdTone = screen::Tone::Warning;
+    lines[n++] = {"SD card error: not logging", view::Tone::Warning};
   } else if (sd == storage::Status::Ready) {
-    sdLine = gSettings.logToSd ? "SD card: logging to detector/log.csv" : "SD card: logging is off in config";
-    sdTone = gSettings.logToSd ? screen::Tone::Good : screen::Tone::Dim;
+    lines[n++] = {gSettings.logToSd ? "SD card: logging to detector/log.csv" : "SD card: logging is off",
+                  gSettings.logToSd ? view::Tone::Good : view::Tone::Dim};
+  } else {
+    lines[n++] = {"No SD card (optional)", view::Tone::Dim};
   }
-  char configLine[48] = "";
-  if (configProblems) {
-    snprintf(configLine, sizeof(configLine), "config.txt: %d line%s ignored", configProblems,
-             configProblems == 1 ? "" : "s");
+  char configLine[64] = "";
+  if (configErrors) {
+    snprintf(configLine, sizeof(configLine), "config.txt line %d: %s", line, why);
+    lines[n++] = {configLine, view::Tone::Warning};
+  } else if (configLoaded) {
+    lines[n++] = {"Settings loaded from config.txt", view::Tone::Good};
   }
-  screen::showSplash(sdLine, sdTone, configLine, kBuildLine);
+  char updateLine[64] = "";
+  char rolledBack[16];
+  String lastVersion = gPrefs.isKey("fwver") ? gPrefs.getString("fwver", "") : String();
+  if (ota::lastUpdateRolledBack(rolledBack, sizeof(rolledBack)) && !(gPrefs.isKey("rbshown") && gPrefs.getBool("rbshown"))) {
+    snprintf(updateLine, sizeof(updateLine), "Update to %s didn't start: kept this one", rolledBack);
+    lines[n++] = {updateLine, view::Tone::Warning};
+    gPrefs.putBool("rbshown", true);
+  } else if (lastVersion != FW_VERSION) {
+    if (lastVersion.length()) {
+      snprintf(updateLine, sizeof(updateLine), "Updated from %s", lastVersion.c_str());
+    } else {
+      snprintf(updateLine, sizeof(updateLine), "Firmware built %s", kFirmwareTag.built);
+    }
+    lines[n++] = {updateLine, view::Tone::Good};
+    gPrefs.putString("fwver", FW_VERSION);
+    gPrefs.putBool("rbshown", false);
+  }
+  char wifiLine[64] = "";
+  if (gSettings.wifiMode == WifiMode::Home) {
+    snprintf(wifiLine, sizeof(wifiLine), "Wi-Fi: joining %s", gSettings.wifiSsid);
+    lines[n++] = {wifiLine, view::Tone::Dim};
+  } else if (gSettings.wifiMode == WifiMode::Hotspot) {
+    lines[n++] = {"Wi-Fi: hotspot on", view::Tone::Dim};
+  }
+  if (screen::ready()) {
+    view::drawSplash(screen::canvas(), FW_VERSION, lines, n);
+    screen::present(true);
+  }
 
-  gTouch.begin();
-  gTouch.setCalibration(200, 3700, 240, 3800);  // only pressure is used
+  touch::begin();
+  touch::setCalibration(gCal, gSettings.rotation);
+  net::begin(gSettings);
+  gUi.begin(&gSettings);
+  Serial.printf("Ready. Alert %u cm, clear after %u s, Wi-Fi %s\n", gSettings.alertCm, gSettings.clearSeconds,
+                gSettings.wifiMode == WifiMode::Off ? "off" : (gSettings.wifiMode == WifiMode::Home ? "home" : "hotspot"));
 
-  radar::begin(gSettings);  // writes sensor_range / sensor_hold_seconds if config.txt sets them
-  Serial.println(kBuildLine);
-  Serial.printf("Human detector ready. Alert distance %u cm, clear after %u s. LD2410B: %s, room %s. "
-                "RD-03D: trails %s%s\n",
-                gSettings.alertCm, gSettings.clearSeconds, gMovingOnly ? "moving only" : "all targets",
-                gBackground.learned ? "learned" : "default", gTrails ? "on" : "off",
-                gSettings.mirror ? ", mirrored" : "");
-
-  delay(configProblems ? 5000 : 2000);  // show the splash
-
-  screen::redrawAll(buildView(millis()));
+  delay(configErrors || updateLine[0] ? 3500 : 1800);
+  radar::begin();  // after the start-up screen: nothing to overflow its buffer meanwhile
+  gLastActivityMs = millis();
+  if (!gCalStored) {
+    gUi.startCalibration(true);
+  } else if (gSdUpdate.found) {
+    char skip[64];
+    snprintf(skip, sizeof(skip), "%s|%lu|%s", gSdUpdate.name, (unsigned long)gSdUpdate.size, gSdUpdate.info.version);
+    if (!gPrefs.isKey("sdskip") || gPrefs.getString("sdskip", "") != skip) {
+      gPrefs.putString("sdskip", skip);  // asked once; it stays under Settings > Updates
+      offerSdUpdate(false, millis());
+    }
+  }
+  gForceFull = true;
 }
 
 void loop() {
   uint32_t now = millis();
   radar::poll(now);
+  handleRadar(now);
   handleTouch(now);
   handleBootButton(now);
-  serviceBeeps(now);
+  handleUiActions(now);
+  handleNetMessages(now);
+  if (gSettingsDirty) applySettings();
+  if (gSavePending && (int32_t)(now - gSaveDueMs) >= 0) saveSettings();
 
-  if (gLearn.active) {
-    showLed(ledChoiceColor(gLedChoice));
-    serviceLearning(millis());
-    delay(5);
-    return;
+  outputs::service(now);
+  outputs::pollBattery(gSettings, now);
+  updateLed(now);
+  updateBacklight(now);
+  publish(now);
+  if (!gConfirmed && now - gBootMs > 15000) {
+    ota::confirmRunning();
+    gConfirmed = true;
   }
-
-  bool connected = radar::connected(now);
-  bool tracking = radar::kind() == RadarKind::Tracking;
-  uint8_t state = 0;  // for the log: 1 moving, 2 still
-  if (tracking) {
-    // RD-03D / LD2450: the nearest person counts. Positions are already smooth enough.
-    gTargets = Targets();
-    gTracks = connected ? radar::latestTracks() : TrackingReading();
-    for (Track& t : gTracks.tracks) {
-      if (gSettings.mirror) t.xMm = (int16_t)-t.xMm;
-      if (!gSettings.stillTracks && !t.moving()) t.valid = false;
-    }
-    int nearest = gTracks.nearest();
-    gDistanceCm = nearest >= 0 ? gTracks.tracks[nearest].distanceCm() : 0;
-    if (nearest >= 0) state = gTracks.tracks[nearest].moving() ? 1 : 2;
-  } else {
-    gTracks = TrackingReading();
-    gTargets = connected ? pickTargets(radar::latest(), gMovingOnly, gBackground) : Targets();
-    uint32_t frames = radar::frameCount();
-    if (!connected) {
-      gDistanceCm = gFilter.add(0);
-    } else if (frames != gLastFrames) {  // smooth over the radar's reports (~10 a second)
-      gLastFrames = frames;
-      gDistanceCm = gFilter.add(gTargets.distanceCm());
-    }
-    state = (gTargets.moving ? 1 : 0) | (gTargets.still ? 2 : 0);
-  }
-  bool inRange = gDistanceCm > 0 && gDistanceCm <= gSettings.alertCm;
-
-  PresenceTracker::Event event = gTracker.update(inRange, gDistanceCm, now, gSettings.clearSeconds * 1000UL);
-  if (event == PresenceTracker::Event::Arrived) startBeeps();
-  if (event != PresenceTracker::Event::None) logEvent(event, now, state, gDistanceCm);
-
-  showLed(ledChoiceColor(gLedChoice));  // the color picked by tapping (off by default)
-
-  screen::update(buildView(now));
-  delay(5);
+  if (net::restartDue()) restartNow("Update installed");
+  render(now);
+  delay(2);
 }

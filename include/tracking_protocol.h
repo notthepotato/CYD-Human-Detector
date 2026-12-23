@@ -14,12 +14,6 @@
 
 constexpr int kMaxTracks = 3;
 
-// Which kind of radar is connected, told apart by the frames it sends.
-enum class RadarKind : uint8_t {
-  Presence,  // HLK-LD2410 / LD2410B / LD2410C: distance only
-  Tracking,  // Ai-Thinker RD-03D or HLK-LD2450: up to 3 people with positions
-};
-
 struct Track {
   bool valid = false;
   int16_t xMm = 0;        // negative = left of the radar, positive = right (as the radar sees it)

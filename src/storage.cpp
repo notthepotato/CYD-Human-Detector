@@ -3,7 +3,11 @@
 #include <Arduino.h>
 #include <SD.h>
 #include <SPI.h>
+#include <ctype.h>
+#include <freertos/FreeRTOS.h>
+#include <freertos/semphr.h>
 
+#include "detector.h"
 #include "pins.h"
 
 namespace storage {
@@ -11,73 +15,176 @@ namespace {
 
 SPIClass gSdSpi(VSPI);
 Status gStatus = Status::NoCard;
+SemaphoreHandle_t gLock = nullptr;
+bool gLogChecked = false;  // log.csv's header checked this session
 
 const char* kDir = "/detector";
 const char* kConfigPath = "/detector/config.txt";
+const char* kConfigNewPath = "/detector/config.new";
 const char* kLogPath = "/detector/log.csv";
 const char* kOldLogPath = "/detector/log-old.csv";
 constexpr size_t kMaxLogBytes = 4 * 1024 * 1024;  // then log.csv becomes log-old.csv
 
+struct Guard {
+  Guard() {
+    if (!gLock) gLock = xSemaphoreCreateRecursiveMutex();
+    xSemaphoreTakeRecursive(gLock, portMAX_DELAY);
+  }
+  ~Guard() { xSemaphoreGiveRecursive(gLock); }
+};
+
+Status mount() {
+  gLogChecked = false;
+  if (!SD.begin(Pin::SdCs, gSdSpi, 4000000) || SD.cardType() == CARD_NONE) return Status::NoCard;
+  if (!SD.exists(kDir) && !SD.mkdir(kDir)) return Status::Error;
+  return Status::Ready;
+}
+
+bool endsWithNoCase(const char* s, const char* suffix) {
+  size_t n = strlen(s), m = strlen(suffix);
+  if (m > n) return false;
+  for (size_t i = 0; i < m; i++) {
+    if (tolower((unsigned char)s[n - m + i]) != tolower((unsigned char)suffix[i])) return false;
+  }
+  return true;
+}
+
+// Reads `len` bytes at `offset`; false if the file is shorter.
+bool readAt(File& f, uint32_t offset, uint8_t* buf, size_t len) {
+  if (!f.seek(offset)) return false;
+  return f.read(buf, len) == (int)len;
+}
+
+void inspect(const char* path, UpdateFile& out) {
+  File f = SD.open(path, FILE_READ);
+  if (!f) return;
+  out.size = f.size();
+  static uint8_t header[kImageHeaderBytes];  // static: keep 512 bytes off the stack
+  uint8_t first = 0, boot = 0;
+  out.check = ImageCheck::TooSmall;
+  if (readAt(f, 0, &first, 1)) {
+    if (first == 0xFF) {
+      out.fullImage = true;
+      if (!readAt(f, 0x1000, &boot, 1) || boot != 0xE9) {
+        out.check = ImageCheck::NotFirmware;
+      } else if (readAt(f, kAppOffsetInFullImage, header, sizeof(header))) {
+        out.check = checkAppHeader(header, sizeof(header), &out.info);
+      }
+    } else if (readAt(f, 0, header, sizeof(header))) {
+      out.check = checkAppHeader(header, sizeof(header), &out.info);
+    }
+  }
+  f.close();
+}
+
+void scanFolder(const char* folder, UpdateFile& best) {
+  File dir = SD.open(folder);
+  if (!dir || !dir.isDirectory()) return;
+  for (File entry = dir.openNextFile(); entry; entry = dir.openNextFile()) {
+    if (entry.isDirectory()) continue;
+    const char* name = entry.name();
+    const char* slash = strrchr(name, '/');
+    if (slash) name = slash + 1;
+    if (name[0] == '.' || !endsWithNoCase(name, ".bin")) continue;
+    UpdateFile f;
+    snprintf(f.path, sizeof(f.path), "%s%s%s", folder, strcmp(folder, "/") ? "/" : "", name);
+    snprintf(f.name, sizeof(f.name), "%s", name);
+    entry.close();
+    inspect(f.path, f);
+    if (f.check == ImageCheck::Ok) {
+      f.found = true;
+      if (!best.found || compareVersions(f.info.version, best.info.version) > 0) best = f;
+    } else if (!best.found && !best.problem) {
+      f.problem = true;
+      best = f;
+    }
+  }
+  dir.close();
+}
+
 }  // namespace
 
 Status begin() {
+  Guard g;
   gSdSpi.begin(Pin::SdSck, Pin::SdMiso, Pin::SdMosi, Pin::SdCs);
-  if (!SD.begin(Pin::SdCs, gSdSpi, 4000000) || SD.cardType() == CARD_NONE) {
-    gStatus = Status::NoCard;
-    return gStatus;
-  }
-  if (!SD.exists(kDir) && !SD.mkdir(kDir)) {
-    gStatus = Status::Error;
-    return gStatus;
-  }
-  if (!SD.exists(kConfigPath)) {
-    File f = SD.open(kConfigPath, FILE_WRITE);
-    if (f) {
-      f.print(defaultConfigText());
-      f.close();
-    }
-  }
-  gStatus = Status::Ready;
+  gStatus = mount();
+  return gStatus;
+}
+
+Status remount() {
+  Guard g;
+  SD.end();
+  gStatus = mount();
   return gStatus;
 }
 
 Status status() { return gStatus; }
 
-int loadConfig(Settings& settings) {
-  if (gStatus != Status::Ready) return 0;
+bool readConfig(char* out, size_t outLen, size_t& len) {
+  Guard g;
+  len = 0;
+  if (gStatus != Status::Ready) return false;
   File f = SD.open(kConfigPath, FILE_READ);
-  if (!f) return 0;
-  int problems = 0;
-  int lineNumber = 0;
-  char line[128];
-  while (f.available()) {
-    size_t n = f.readBytesUntil('\n', line, sizeof(line) - 1);
-    line[n] = '\0';
-    lineNumber++;
-    char why[64] = "";
-    if (applyConfigLine(line, settings, why, sizeof(why)) == ConfigLine::Error) {
-      problems++;
-      Serial.printf("config.txt line %d ignored: %s\n", lineNumber, why);
-    }
+  if (!f) return false;
+  size_t size = f.size();
+  if (size >= outLen) {
+    f.close();
+    Serial.printf("config.txt is too big (%u bytes)\n", (unsigned)size);
+    return false;
   }
+  len = f.read((uint8_t*)out, size);
+  out[len] = '\0';
   f.close();
-  return problems;
+  return true;
+}
+
+bool writeConfig(const char* text) {
+  Guard g;
+  if (gStatus != Status::Ready) return false;
+  File f = SD.open(kConfigNewPath, FILE_WRITE);
+  if (!f) return false;
+  size_t n = strlen(text);
+  bool ok = f.write((const uint8_t*)text, n) == n;
+  f.close();
+  if (!ok) {
+    SD.remove(kConfigNewPath);
+    return false;
+  }
+  // FAT can't rename over a file: remove the old one first. A power cut in between leaves
+  // config.new, which still has everything.
+  SD.remove(kConfigPath);
+  return SD.rename(kConfigNewPath, kConfigPath);
 }
 
 bool appendLog(const char* row) {
+  Guard g;
   if (gStatus != Status::Ready) return false;
 
-  File existing = SD.open(kLogPath, FILE_READ);
-  bool isNew = !existing;
-  if (existing) {
-    bool full = existing.size() > kMaxLogBytes;
-    existing.close();
-    if (full) {
+  bool isNew = !SD.exists(kLogPath);
+  if (!isNew) {
+    File existing = SD.open(kLogPath, FILE_READ);
+    bool rotate = false;
+    if (existing) {
+      rotate = existing.size() > kMaxLogBytes;
+      if (!gLogChecked) {  // written by an older version, with other columns?
+        char first[96] = "";
+        size_t n = existing.readBytesUntil('\n', first, sizeof(first) - 1);
+        first[n] = '\0';
+        char header[96];
+        snprintf(header, sizeof(header), "%s", logHeader());
+        header[strcspn(header, "\n")] = '\0';
+        if (n > 0 && first[n - 1] == '\r') first[n - 1] = '\0';
+        rotate |= strcmp(first, header) != 0;
+      }
+      existing.close();
+    }
+    if (rotate) {
       SD.remove(kOldLogPath);
       SD.rename(kLogPath, kOldLogPath);
       isNew = true;
     }
   }
+  gLogChecked = true;
 
   File f = SD.open(kLogPath, FILE_APPEND);
   if (!f) {
@@ -92,6 +199,71 @@ bool appendLog(const char* row) {
     return false;
   }
   return true;
+}
+
+bool logSize(uint32_t& size) {
+  Guard g;
+  size = 0;
+  if (gStatus != Status::Ready) return false;
+  File f = SD.open(kLogPath, FILE_READ);
+  if (!f) return false;
+  size = f.size();
+  f.close();
+  return true;
+}
+
+int readLog(uint32_t offset, uint8_t* buf, size_t len) {
+  Guard g;
+  if (gStatus != Status::Ready) return -1;
+  File f = SD.open(kLogPath, FILE_READ);
+  if (!f) return -1;
+  int n = f.seek(offset) ? f.read(buf, len) : -1;
+  f.close();
+  return n;
+}
+
+UpdateFile findUpdate() {
+  Guard g;
+  UpdateFile best;
+  if (gStatus != Status::Ready) return best;
+  scanFolder("/", best);
+  scanFolder(kDir, best);
+  return best;
+}
+
+bool streamFile(const char* path, bool (*sink)(const uint8_t*, size_t, void*), void* ctx,
+                void (*progress)(int, void*)) {
+  Guard g;
+  File f = SD.open(path, FILE_READ);
+  if (!f) return false;
+  uint32_t size = f.size(), done = 0;
+  static uint8_t buf[4096];
+  int lastPercent = -1;
+  bool ok = true;
+  while (done < size) {
+    int n = f.read(buf, sizeof(buf));
+    if (n <= 0) {
+      ok = false;
+      break;
+    }
+    done += n;
+    if (!sink(buf, n, ctx)) break;  // the sink says why
+    int percent = (int)(done * 100ULL / size);
+    if (progress && percent != lastPercent) {
+      lastPercent = percent;
+      progress(percent, ctx);
+    }
+  }
+  f.close();
+  return ok;
+}
+
+bool markInstalled(const char* path) {
+  Guard g;
+  char to[80];
+  snprintf(to, sizeof(to), "%s.installed", path);
+  SD.remove(to);
+  return SD.rename(path, to);
 }
 
 }  // namespace storage

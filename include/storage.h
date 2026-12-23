@@ -1,20 +1,48 @@
-// SD card: settings (detector/config.txt) and a log of arrivals/departures (detector/log.csv).
-// Everything works without a card.
+// SD card: the settings file (detector/config.txt), the log (detector/log.csv) and firmware
+// update files. Everything works without a card. Safe to call from both the main loop and the
+// web server (they take turns).
 #pragma once
-#include "detector.h"
+#include <stddef.h>
+#include <stdint.h>
+
+#include "firmware_image.h"
 
 namespace storage {
 
 enum class Status { NoCard, Ready, Error };
 
-// Mounts the card and writes a commented config.txt if there isn't one.
-Status begin();
+Status begin();    // at start-up
+Status remount();  // after a card might have been put in or swapped
 Status status();
 
-// Reads config.txt into `settings`. Returns how many lines were ignored (reasons go to Serial).
-int loadConfig(Settings& settings);
+// config.txt. readConfig: false if there's none (or it doesn't fit).
+bool readConfig(char* out, size_t outLen, size_t& len);
+bool writeConfig(const char* text);
 
-// Appends one CSV row (from formatLogRow) to log.csv.
+// Adds a row (logHeader() format) to log.csv. An old-format log is renamed log-old.csv first.
 bool appendLog(const char* row);
+// For the web app's download.
+bool logSize(uint32_t& size);
+int readLog(uint32_t offset, uint8_t* buf, size_t len);  // bytes read, -1 on error
+
+// An update .bin in the card's top folder or in detector/ (not one already installed).
+struct UpdateFile {
+  bool found = false;      // a file that can be installed
+  bool problem = false;    // a .bin that can't (see check)
+  char path[64] = "";
+  char name[40] = "";
+  uint32_t size = 0;
+  bool fullImage = false;
+  ImageCheck check = ImageCheck::NotFirmware;
+  ImageInfo info;
+};
+UpdateFile findUpdate();
+
+// Streams a file to `sink` in pieces; `progress` (0..100) is called as it goes.
+// Returns false if the file couldn't be read.
+bool streamFile(const char* path, bool (*sink)(const uint8_t* data, size_t len, void* ctx), void* ctx,
+                void (*progress)(int percent, void* ctx));
+// Renames an installed update to "<name>.installed", so it isn't offered again.
+bool markInstalled(const char* path);
 
 }  // namespace storage

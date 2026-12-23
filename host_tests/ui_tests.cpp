@@ -1,0 +1,280 @@
+// Drives the touch screen UI the way a finger would (taps, holds, drags) and checks what happens.
+// Needs the Adafruit GFX library's fonts. From the cyd-human-detector folder, after one firmware
+// build (so PlatformIO has downloaded the library):
+//
+//   g++ -std=c++17 -DPROGMEM= -Iinclude -Itools/host_stubs -I".pio/libdeps/cyd/Adafruit GFX Library"
+//       host_tests/ui_tests.cpp src/ui.cpp src/radar_view.cpp src/canvas8.cpp src/settings.cpp
+//       src/tracker.cpp src/detector.cpp src/calibration.cpp -o host_tests/ui_run
+//   host_tests/ui_run
+#include <math.h>
+#include <stdio.h>
+#include <string.h>
+
+#include <vector>
+
+#include "ui.h"
+
+static int failures = 0, checks = 0;
+#define CHECK(cond)                                          \
+  do {                                                       \
+    checks++;                                                \
+    if (!(cond)) {                                           \
+      printf("FAIL %s:%d  %s\n", __FILE__, __LINE__, #cond); \
+      failures++;                                            \
+    }                                                        \
+  } while (0)
+
+struct Rig {
+  Settings s;
+  ui::Ui ui;
+  ui::Status st;
+  view::Anim anim;
+  Canvas8 c;
+  uint32_t now = 10000;
+
+  Rig() {
+    c.begin();
+    ui.begin(&s);
+    st.radar.settings = &s;
+    st.radar.radarConnected = true;
+    st.version = "2.0.0";
+    st.built = "today";
+  }
+  void draw() { ui.draw(c, st, anim, now); }
+  // A finger down for `ms`, polled every 25 ms like the board does.
+  void press(int x, int y, uint32_t ms = 80, float rawX = 0, float rawY = 0) {
+    draw();
+    for (uint32_t t = 0; t <= ms; t += 25) {
+      ui.touch(true, x, y, rawX, rawY, now);
+      now += 25;
+    }
+    ui.touch(false, x, y, rawX, rawY, now);
+    now += 25;
+    draw();
+  }
+  void drag(int x, int y0, int y1) {
+    draw();
+    for (int i = 0; i <= 10; i++) {
+      ui.touch(true, x, y0 + (y1 - y0) * i / 10, 0, 0, now);
+      now += 25;
+    }
+    ui.touch(false, x, y1, 0, 0, now);
+    now += 25;
+    draw();
+  }
+  std::vector<ui::Action> actions() {
+    std::vector<ui::Action> out;
+    ui::Action a;
+    while (ui.takeAction(a)) out.push_back(a);
+    return out;
+  }
+  bool got(ui::Action want) {
+    for (ui::Action a : actions()) {
+      if (a == want) return true;
+    }
+    return false;
+  }
+  // The y of list row `i` (no scrolling).
+  static int row(int i) { return 32 + i * 40 + 20; }
+};
+
+static void testNavigation() {
+  Rig r;
+  CHECK(r.ui.onRadar());
+  r.press(300, 18);  // the gear
+  CHECK(r.ui.page() == ui::Ui::Page::Menu);
+  r.press(150, Rig::row(0));  // Detection
+  CHECK(r.ui.page() == ui::Ui::Page::Detection);
+
+  // Range: [-] once = 1 ft less; [+] at the top does nothing past the limit.
+  uint16_t before = r.s.rangeCm;
+  r.press(186, Rig::row(0));
+  CHECK(r.s.rangeCm == 762 && before == 800);
+  CHECK(r.got(ui::Action::SettingsChanged));
+  r.press(296, Rig::row(0));
+  r.press(296, Rig::row(0));
+  CHECK(r.s.rangeCm == 800);
+  // Tapping the label of a number does nothing.
+  r.actions();
+  r.press(60, Rig::row(0));
+  CHECK(r.s.rangeCm == 800 && r.actions().empty());
+
+  // Hold [+] on hold time: keeps going up.
+  uint16_t hold = r.s.holdMs;
+  r.press(296, Rig::row(4), 1200);
+  CHECK(r.s.holdMs >= hold + 2500);
+
+  // Choice: sensitivity cycles both ways.
+  r.press(296, Rig::row(2));
+  CHECK(r.s.sensitivity == 2);
+  r.press(296, Rig::row(2));
+  CHECK(r.s.sensitivity == 0);
+  r.press(186, Rig::row(2));
+  CHECK(r.s.sensitivity == 2);
+
+  // A toggle further down: scroll by dragging, which mustn't tap anything.
+  bool ghost = r.s.ghostFilter;
+  r.drag(100, 200, 60);
+  CHECK(r.s.ghostFilter == ghost);
+  // After scrolling up 140 px, "Hide echoes" (row 5) is at 32 + 200 - 140 + 20 = 112.
+  r.press(150, 112);
+  CHECK(r.s.ghostFilter != ghost);
+
+  // Back, back: radar.
+  r.press(20, 16);
+  CHECK(r.ui.page() == ui::Ui::Page::Menu);
+  r.press(20, 16);
+  CHECK(r.ui.onRadar());
+
+  // Sliding off a button before letting go cancels the tap.
+  r.press(300, 18);
+  r.draw();
+  r.ui.touch(true, 150, Rig::row(0), 0, 0, r.now);
+  r.now += 25;
+  r.ui.touch(true, 150, 5, 0, 0, r.now);
+  r.now += 25;
+  r.ui.touch(false, 150, 5, 0, 0, r.now);
+  r.draw();
+  CHECK(r.ui.page() == ui::Ui::Page::Menu);
+}
+
+static void testDialogs() {
+  Rig r;
+  r.ui.openPage(ui::Ui::Page::System);
+  r.press(150, Rig::row(6));  // Restart
+  CHECK(!r.ui.onRadar() && r.actions().empty());
+  r.press(90, 160);  // Cancel
+  CHECK(r.actions().empty());
+  r.press(150, Rig::row(6));
+  r.press(220, 160);  // Restart
+  CHECK(r.got(ui::Action::Restart));
+
+  // Wi-Fi: "home" is skipped while there's no home network saved.
+  r.ui.openPage(ui::Ui::Page::Wifi);
+  r.press(296, Rig::row(0));
+  CHECK(r.s.wifiMode == WifiMode::Hotspot);
+  r.press(296, Rig::row(0));
+  CHECK(r.s.wifiMode == WifiMode::Off);
+  strcpy(r.s.wifiSsid, "Home");
+  r.press(296, Rig::row(0));
+  r.press(296, Rig::row(0));
+  CHECK(r.s.wifiMode == WifiMode::Home);
+
+  // The QR page passes no taps through to the Wi-Fi rows under it.
+  r.st.hotspotOn = true;
+  r.ui.openPage(ui::Ui::Page::WifiQr);
+  r.actions();
+  for (int y = 40; y < 240; y += 20) r.press(150, y);
+  CHECK(r.actions().empty() && r.ui.page() == ui::Ui::Page::WifiQr);
+  r.press(20, 16);
+  CHECK(r.ui.page() == ui::Ui::Page::Wifi);
+}
+
+static void testPersonPopup() {
+  Rig r;
+  Person p;
+  p.id = 7;
+  p.xMm = 600;
+  p.yMm = 2500;
+  r.st.radar.people[0] = p;
+  r.st.radar.peopleCount = 1;
+  view::beginFan(r.s.useFeet);
+  float px, py;
+  view::radarToScreen(p.xMm, p.yMm, px, py);
+  r.press((int)px + 3, (int)py - 2);
+  CHECK(!r.ui.onRadar());  // the popup
+  r.press(220, 160);       // Ignore spot
+  CHECK(r.got(ui::Action::SettingsChanged));
+  CHECK(r.s.zones[0].type == ZoneType::Ignore && r.s.zones[0].contains(60, 250));
+  CHECK(r.s.zones[0].x2 - r.s.zones[0].x1 == 80);
+
+  // Double-tap the fan: trails off.
+  bool trails = r.s.trails;
+  r.press(160, 120);
+  r.press(160, 120);
+  CHECK(r.s.trails != trails);
+}
+
+static void testZoneEditor() {
+  Rig r;
+  r.ui.openPage(ui::Ui::Page::Zones);
+  view::beginFan(r.s.useFeet);
+  r.press(40, 220);  // + Add
+  float ax, ay, bx, by;
+  view::radarToScreen(-1000, 2000, ax, ay);
+  view::radarToScreen(500, 3500, bx, by);
+  r.press((int)ax, (int)ay);
+  r.press((int)bx, (int)by);
+  CHECK(r.got(ui::Action::SettingsChanged));
+  const Zone& z = r.s.zones[0];
+  CHECK(z.type == ZoneType::Ignore);
+  CHECK(fabs(z.x1 + 100) < 8 && fabs(z.x2 - 50) < 8 && fabs(z.y1 - 200) < 8 && fabs(z.y2 - 350) < 8);
+  r.press(276, 186);  // Type
+  CHECK(r.s.zones[0].type == ZoneType::Alert);
+  r.press(276, 220);  // Delete
+  CHECK(!r.s.zones[0].active());
+
+  // Too small a zone is refused; Cancel leaves the add mode.
+  r.press(40, 220);
+  r.press((int)ax, (int)ay);
+  r.press((int)ax + 1, (int)ay + 1);
+  CHECK(!r.s.zones[0].active());
+  r.press(40, 220);  // Cancel
+  r.press((int)bx, (int)by);
+  CHECK(!r.s.zones[0].active());
+}
+
+static void testCalibration() {
+  // A made-up panel: raw readings for a screen point.
+  auto raw = [](float sx, float sy, float& rx, float& ry) {
+    rx = 3800 - sx * 10.5f;
+    ry = 300 + sy * 14.2f;
+  };
+  for (uint8_t rotation : {1, 3}) {
+    Rig r;
+    r.s.rotation = rotation;
+    r.ui.startCalibration(false);
+    for (int i = 0; i < 4; i++) {
+      int tx, ty;
+      float lx, ly, rx, ry;
+      calTarget(i < 3 ? i : 3, rotation, tx, ty, lx, ly);
+      raw(lx, ly, rx, ry);  // the panel reads where the cross physically is
+      r.press(tx, ty, 200, rx, ry);
+    }
+    CHECK(r.got(ui::Action::CalibrationDone));
+    const TouchCal& cal = r.ui.newCalibration();
+    float rx, ry;
+    raw(100, 50, rx, ry);
+    int x, y;
+    touchToScreen(cal, rx, ry, 1, x, y);
+    CHECK(abs(x - 100) <= 1 && abs(y - 50) <= 1);
+  }
+  // Missing the check cross: starts over, nothing saved.
+  Rig r;
+  r.ui.startCalibration(false);
+  for (int i = 0; i < 3; i++) {
+    float rx, ry;
+    raw(kCalX[i], kCalY[i], rx, ry);
+    r.press(kCalX[i], kCalY[i], 200, rx, ry);
+  }
+  float rx, ry;
+  raw(220, 180, rx, ry);  // far from the center cross
+  r.press(160, 120, 200, rx, ry);
+  CHECK(r.actions().empty() && r.ui.calibrating());
+  r.ui.cancelCalibration();
+  CHECK(!r.ui.calibrating() && r.got(ui::Action::CalibrationCancelled));
+}
+
+int main() {
+  testNavigation();
+  testDialogs();
+  testPersonPopup();
+  testZoneEditor();
+  testCalibration();
+  if (failures) {
+    printf("%d of %d UI checks failed\n", failures, checks);
+    return 1;
+  }
+  printf("All %d UI checks passed\n", checks);
+  return 0;
+}

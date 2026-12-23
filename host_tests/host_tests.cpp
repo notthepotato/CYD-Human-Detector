@@ -1,20 +1,31 @@
-// Unit tests for the radar protocol and detector logic. They run on your computer, not the board.
-// From the CYD-Human-Detector folder:
+// Unit tests for everything that doesn't need the board: the radar protocol, the person tracker,
+// settings, firmware checks, touch calibration and battery math. They run on your computer.
+// From the cyd-human-detector folder:
 //
-//   g++ -std=c++17 -Iinclude host_tests/host_tests.cpp src/radar_protocol.cpp src/tracking_protocol.cpp src/detector.cpp -o host_tests/run
+//   g++ -std=c++17 -Iinclude host_tests/host_tests.cpp src/tracking_protocol.cpp src/tracker.cpp
+//       src/settings.cpp src/detector.cpp src/firmware_image.cpp src/calibration.cpp -o host_tests/run
 //   host_tests/run
+#include <math.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
+#include <random>
+#include <string>
 #include <vector>
 
+#include "calibration.h"
 #include "detector.h"
-#include "radar_protocol.h"
+#include "firmware_image.h"
+#include "settings.h"
+#include "tracker.h"
 #include "tracking_protocol.h"
 
 static int failures = 0;
+static int checks = 0;
 #define CHECK(cond)                                          \
   do {                                                       \
+    checks++;                                                \
     if (!(cond)) {                                           \
       printf("FAIL %s:%d  %s\n", __FILE__, __LINE__, #cond); \
       failures++;                                            \
@@ -24,338 +35,9 @@ static int failures = 0;
 using Bytes = std::vector<uint8_t>;
 
 static bool sameBytes(const uint8_t* a, size_t n, const Bytes& b) { return n == b.size() && memcmp(a, b.data(), n) == 0; }
+static bool near(float a, float b, float tolerance) { return a > b - tolerance && a < b + tolerance; }
 
-// A data frame as the radar sends it: header, length, payload, footer.
-static Bytes dataFrame(const Bytes& payload) {
-  Bytes f = {0xF4, 0xF3, 0xF2, 0xF1, (uint8_t)(payload.size() & 0xFF), (uint8_t)(payload.size() >> 8)};
-  f.insert(f.end(), payload.begin(), payload.end());
-  f.insert(f.end(), {0xF8, 0xF7, 0xF6, 0xF5});
-  return f;
-}
-
-static Bytes basicPayload(uint8_t state, uint16_t moveCm, uint8_t moveE, uint16_t stillCm, uint8_t stillE, uint16_t detCm) {
-  return {0x02, 0xAA, state, (uint8_t)moveCm, (uint8_t)(moveCm >> 8), moveE, (uint8_t)stillCm, (uint8_t)(stillCm >> 8),
-          stillE, (uint8_t)detCm, (uint8_t)(detCm >> 8), 0x55, 0x00};
-}
-
-static Bytes engineeringPayload() {
-  Bytes p = {0x01, 0xAA, 0x03, 0x78, 0x00, 0x40, 0xC8, 0x00, 0x22, 0x78, 0x00, 0x08, 0x08};
-  for (int i = 0; i < 9; i++) p.push_back((uint8_t)(10 + i));  // moving energy per gate
-  for (int i = 0; i < 9; i++) p.push_back((uint8_t)(90 - i));  // still energy per gate
-  p.insert(p.end(), {0x00, 0x00, 0x55, 0x00});                  // 2 reserved, tail, check
-  return p;
-}
-
-// Feeds bytes; returns every reading produced.
-static std::vector<RadarReading> feedAll(RadarParser& parser, const Bytes& bytes) {
-  std::vector<RadarReading> got;
-  RadarReading r;
-  for (uint8_t b : bytes) {
-    if (parser.feed(b, r)) got.push_back(r);
-  }
-  return got;
-}
-
-static void testCommands() {
-  uint8_t out[64];
-  size_t n = radarCmdEnableConfig(out, sizeof(out));
-  CHECK(sameBytes(out, n, {0xFD, 0xFC, 0xFB, 0xFA, 0x04, 0x00, 0xFF, 0x00, 0x01, 0x00, 0x04, 0x03, 0x02, 0x01}));
-  n = radarCmdEndConfig(out, sizeof(out));
-  CHECK(sameBytes(out, n, {0xFD, 0xFC, 0xFB, 0xFA, 0x02, 0x00, 0xFE, 0x00, 0x04, 0x03, 0x02, 0x01}));
-  n = radarCmdEngineering(true, out, sizeof(out));
-  CHECK(sameBytes(out, n, {0xFD, 0xFC, 0xFB, 0xFA, 0x02, 0x00, 0x62, 0x00, 0x04, 0x03, 0x02, 0x01}));
-  n = radarCmdEngineering(false, out, sizeof(out));
-  CHECK(sameBytes(out, n, {0xFD, 0xFC, 0xFB, 0xFA, 0x02, 0x00, 0x63, 0x00, 0x04, 0x03, 0x02, 0x01}));
-  // The protocol document's example: gate 8 moving & still, 5 s hold
-  n = radarCmdMaxGates(8, 8, 5, out, sizeof(out));
-  CHECK(sameBytes(out, n, {0xFD, 0xFC, 0xFB, 0xFA, 0x14, 0x00, 0x60, 0x00, 0x00, 0x00, 0x08, 0x00, 0x00, 0x00, 0x01,
-                           0x00, 0x08, 0x00, 0x00, 0x00, 0x02, 0x00, 0x05, 0x00, 0x00, 0x00, 0x04, 0x03, 0x02, 0x01}));
-  // The protocol document's example: gate 3, moving 40, still 40
-  n = radarCmdGateSensitivity(3, 40, 40, out, sizeof(out));
-  CHECK(sameBytes(out, n, {0xFD, 0xFC, 0xFB, 0xFA, 0x14, 0x00, 0x64, 0x00, 0x00, 0x00, 0x03, 0x00, 0x00, 0x00, 0x01,
-                           0x00, 0x28, 0x00, 0x00, 0x00, 0x02, 0x00, 0x28, 0x00, 0x00, 0x00, 0x04, 0x03, 0x02, 0x01}));
-  CHECK(radarCmdEnableConfig(out, 10) == 0);  // buffer too small
-  CHECK(radarAckFor(radarcmd::EnableConfig) == 0x01FF);
-}
-
-static void testParser() {
-  // Basic frame: moving person at 81 cm, energy 59
-  {
-    RadarParser p;
-    auto got = feedAll(p, dataFrame(basicPayload(0x01, 81, 59, 0, 0, 81)));
-    CHECK(got.size() == 1);
-    CHECK(got[0].state == 1 && got[0].movingCm == 81 && got[0].movingEnergy == 59 && !got[0].engineering);
-    CHECK(got[0].nearestCm() == 81);
-  }
-  // Engineering frame with per-gate energies
-  {
-    RadarParser p;
-    auto got = feedAll(p, dataFrame(engineeringPayload()));
-    CHECK(got.size() == 1);
-    const RadarReading& r = got[0];
-    CHECK(r.engineering && r.gateCount == 9);
-    CHECK(r.state == 3 && r.movingCm == 120 && r.movingEnergy == 64 && r.stillCm == 200 && r.stillEnergy == 34);
-    CHECK(r.movingGates[0] == 10 && r.movingGates[8] == 18 && r.stillGates[0] == 90 && r.stillGates[8] == 82);
-    CHECK(r.nearestCm() == 120);
-  }
-  // Garbage before, a frame split byte by byte, then a second frame
-  {
-    RadarParser p;
-    Bytes stream = {0x00, 0xF4, 0x13, 0xFF, 0xF4, 0xF3, 0x99};
-    Bytes a = dataFrame(basicPayload(0x02, 0, 0, 300, 40, 300));
-    Bytes b = dataFrame(basicPayload(0x00, 0, 0, 0, 0, 0));
-    stream.insert(stream.end(), a.begin(), a.end());
-    stream.insert(stream.end(), b.begin(), b.end());
-    auto got = feedAll(p, stream);
-    CHECK(got.size() == 2);
-    CHECK(got.size() == 2 && got[0].state == 2 && got[0].stillCm == 300 && got[1].state == 0);
-    CHECK(got.size() == 2 && got[1].nearestCm() == 0);
-  }
-  // A frame missing its last byte, followed by a good frame: the good one still parses
-  {
-    RadarParser p;
-    Bytes bad = dataFrame(basicPayload(0x01, 50, 50, 0, 0, 50));
-    bad.pop_back();
-    Bytes good = dataFrame(basicPayload(0x01, 222, 70, 0, 0, 222));
-    Bytes stream = bad;
-    stream.insert(stream.end(), good.begin(), good.end());
-    auto got = feedAll(p, stream);
-    CHECK(got.size() == 1 && got[0].movingCm == 222);
-  }
-  // Impossible length field doesn't wedge the parser
-  {
-    RadarParser p;
-    Bytes stream = {0xF4, 0xF3, 0xF2, 0xF1, 0xFF, 0x7F};
-    Bytes good = dataFrame(basicPayload(0x01, 99, 10, 0, 0, 99));
-    stream.insert(stream.end(), good.begin(), good.end());
-    auto got = feedAll(p, stream);
-    CHECK(got.size() == 1 && got[0].movingCm == 99);
-    CHECK(p.badFrames() >= 1);
-  }
-  // Wrong intra-frame head byte is rejected
-  {
-    RadarParser p;
-    Bytes payload = basicPayload(0x01, 10, 10, 0, 0, 10);
-    payload[1] = 0xAB;
-    CHECK(feedAll(p, dataFrame(payload)).empty());
-  }
-  // Engineering frame claiming more gates than it carries is rejected
-  {
-    RadarParser p;
-    Bytes payload = engineeringPayload();
-    payload[11] = 0x0C;  // 12 gates: out of range
-    CHECK(feedAll(p, dataFrame(payload)).empty());
-  }
-  // ACK frame (from the protocol document): enable configuration succeeded
-  {
-    RadarParser p;
-    auto got = feedAll(p, {0xFD, 0xFC, 0xFB, 0xFA, 0x08, 0x00, 0xFF, 0x01, 0x00, 0x00, 0x01, 0x00, 0x40, 0x00, 0x04,
-                           0x03, 0x02, 0x01});
-    CHECK(got.empty());
-    CHECK(p.ackCount() == 1 && p.lastAckCommand() == 0x01FF && p.lastAckStatus() == 0);
-  }
-}
-
-static void testConfig() {
-  Settings s;
-  char why[64];
-  CHECK(applyConfigLine("", s, why, sizeof(why)) == ConfigLine::Blank);
-  CHECK(applyConfigLine("  # comment", s, why, sizeof(why)) == ConfigLine::Blank);
-  CHECK(applyConfigLine("units = M", s, why, sizeof(why)) == ConfigLine::Applied && !s.useFeet);
-  CHECK(applyConfigLine("units = ft", s, why, sizeof(why)) == ConfigLine::Applied && s.useFeet);
-  CHECK(applyConfigLine("alert_distance = 10 ft", s, why, sizeof(why)) == ConfigLine::Applied && s.alertCm == 305);
-  CHECK(applyConfigLine("alert_distance = 2.5m", s, why, sizeof(why)) == ConfigLine::Applied && s.alertCm == 250);
-  CHECK(applyConfigLine("alert_distance = 150 cm  # close", s, why, sizeof(why)) == ConfigLine::Applied &&
-        s.alertCm == 150);
-  CHECK(applyConfigLine("alert_distance = 10", s, why, sizeof(why)) == ConfigLine::Error && s.alertCm == 150);
-  CHECK(applyConfigLine("alert_distance = 40 ft", s, why, sizeof(why)) == ConfigLine::Error);
-  CHECK(applyConfigLine("alert_distance = 8 m", s, why, sizeof(why)) == ConfigLine::Applied && s.alertCm == 800);
-  CHECK(applyConfigLine("alert_distance = 9 m", s, why, sizeof(why)) == ConfigLine::Error && s.alertCm == 800);
-  CHECK(!s.mirror && applyConfigLine("mirror = on", s, why, sizeof(why)) == ConfigLine::Applied && s.mirror);
-  CHECK(applyConfigLine("mirror = off", s, why, sizeof(why)) == ConfigLine::Applied && !s.mirror && s.logToSd);
-  CHECK(applyConfigLine("mirror = sideways", s, why, sizeof(why)) == ConfigLine::Error && strstr(why, "mirror"));
-  CHECK(s.stillTracks && applyConfigLine("still_targets = off", s, why, sizeof(why)) == ConfigLine::Applied &&
-        !s.stillTracks && !s.mirror && s.logToSd);
-  CHECK(applyConfigLine("still_targets = maybe", s, why, sizeof(why)) == ConfigLine::Error && strstr(why, "still_targets"));
-
-  // LED: brightness setting and the colors a tap cycles through
-  CHECK(s.ledBrightness == 100);
-  CHECK(applyConfigLine("led_brightness = 40", s, why, sizeof(why)) == ConfigLine::Applied && s.ledBrightness == 40);
-  CHECK(applyConfigLine("led_brightness = 101", s, why, sizeof(why)) == ConfigLine::Error && s.ledBrightness == 40);
-  CHECK(applyConfigLine("led_color = red", s, why, sizeof(why)) == ConfigLine::Error && strstr(why, "unknown"));
-  CHECK(!s.ledInvert && applyConfigLine("led_invert = on", s, why, sizeof(why)) == ConfigLine::Applied && s.ledInvert);
-  CHECK(s.logToSd && !s.mirror && !s.stillTracks);  // the other on/off settings untouched
-  CHECK(applyConfigLine("led_invert = sometimes", s, why, sizeof(why)) == ConfigLine::Error && strstr(why, "led_invert"));
-  CHECK(ledChoiceColor(0) == 0x000000 && strcmp(ledChoiceName(0), "OFF") == 0);
-  CHECK(ledChoiceColor(1) == 0xFF0000 && ledChoiceColor(2) == 0x00FF00 && ledChoiceColor(3) == 0x0000FF);
-  CHECK(strcmp(ledChoiceName(4), "YELLOW") == 0 && ledChoiceColor(5) == 0x000000);  // wraps back to off
-  uint8_t r, g, b;
-  ledLevels(0xFF0000, 100, r, g, b);
-  CHECK(r == 255 && g == 0 && b == 0);
-  ledLevels(0xFF8000, 100, r, g, b);  // half green looks half as bright: 255 * 0.5^2.2
-  CHECK(r == 255 && g == 56 && b == 0);
-  ledLevels(0xFFFFFF, 50, r, g, b);
-  CHECK(r == 55 && g == 55 && b == 55);
-  ledLevels(0x00FF00, 0, r, g, b);
-  CHECK(r == 0 && g == 0 && b == 0);
-  ledLevels(0x0000FF, 250, r, g, b);  // brightness over 100 counts as 100
-  CHECK(b == 255);
-  CHECK(applyConfigLine("clear_seconds = 10", s, why, sizeof(why)) == ConfigLine::Applied && s.clearSeconds == 10);
-  CHECK(applyConfigLine("clear_seconds = 0", s, why, sizeof(why)) == ConfigLine::Error);
-  CHECK(applyConfigLine("beeps = 0", s, why, sizeof(why)) == ConfigLine::Applied && s.beepCount == 0);
-  CHECK(applyConfigLine("beep_hz = 9000", s, why, sizeof(why)) == ConfigLine::Error);
-  CHECK(applyConfigLine("rotation = 3", s, why, sizeof(why)) == ConfigLine::Applied && s.rotation == 3);
-  CHECK(applyConfigLine("rotation = 2", s, why, sizeof(why)) == ConfigLine::Error);
-  CHECK(applyConfigLine("log = off", s, why, sizeof(why)) == ConfigLine::Applied && !s.logToSd);
-  CHECK(applyConfigLine("sensor_range = 20 ft", s, why, sizeof(why)) == ConfigLine::Applied && s.maxGate == 8);
-  CHECK(applyConfigLine("sensor_range = 4.5 m", s, why, sizeof(why)) == ConfigLine::Applied && s.maxGate == 6);
-  CHECK(applyConfigLine("sensor_range = 1 m", s, why, sizeof(why)) == ConfigLine::Applied && s.maxGate == 2);
-  CHECK(applyConfigLine("sensor_hold_seconds = 5", s, why, sizeof(why)) == ConfigLine::Applied &&
-        s.sensorHoldSeconds == 5);
-  CHECK(applyConfigLine("volume = 11", s, why, sizeof(why)) == ConfigLine::Error && strcmp(why, "unknown setting") == 0);
-  CHECK(applyConfigLine("no equals", s, why, sizeof(why)) == ConfigLine::Error);
-
-  // The default file parses cleanly and matches the built-in defaults
-  Settings fromFile;
-  int problems = 0;
-  const char* text = defaultConfigText();
-  char line[200];
-  while (*text) {
-    const char* nl = strchr(text, '\n');
-    size_t len = nl ? (size_t)(nl - text) : strlen(text);
-    memcpy(line, text, len);
-    line[len] = '\0';
-    if (applyConfigLine(line, fromFile, why, sizeof(why)) == ConfigLine::Error) {
-      printf("default config line failed: '%s' (%s)\n", line, why);
-      problems++;
-    }
-    text += len + (nl ? 1 : 0);
-  }
-  Settings d;
-  CHECK(problems == 0);
-  CHECK(fromFile.useFeet == d.useFeet && fromFile.clearSeconds == d.clearSeconds && fromFile.beepCount == d.beepCount);
-  CHECK(fromFile.beepHz == d.beepHz && fromFile.rotation == d.rotation && fromFile.logToSd == d.logToSd);
-  CHECK(fromFile.alertCm == 610 && d.alertCm == 600);  // "20 ft" in the file
-  CHECK(fromFile.maxGate == -1 && fromFile.sensorHoldSeconds == -1);  // commented out
-}
-
-static void testFormatting() {
-  char t[16];
-  formatDistance(190, true, t, sizeof(t));
-  CHECK(strcmp(t, "6.2 ft") == 0);
-  formatDistance(300, true, t, sizeof(t));
-  CHECK(strcmp(t, "9.8 ft") == 0);
-  formatDistance(305, true, t, sizeof(t));
-  CHECK(strcmp(t, "10 ft") == 0);
-  formatDistance(610, true, t, sizeof(t));
-  CHECK(strcmp(t, "20 ft") == 0);
-  formatDistance(190, false, t, sizeof(t));
-  CHECK(strcmp(t, "1.9 m") == 0);
-  CHECK(strcmp(motionLabel(0), "Nobody") == 0 && strcmp(motionLabel(2), "Standing still") == 0);
-}
-
-static void testTracker() {
-  PresenceTracker t;
-  using E = PresenceTracker::Event;
-  CHECK(t.update(false, 0, 0, 3000) == E::None && !t.present());
-  CHECK(t.update(true, 400, 1000, 3000) == E::Arrived && t.present() && t.visits() == 1);
-  CHECK(t.update(true, 150, 1100, 3000) == E::None && t.closestCm() == 150);
-  CHECK(t.update(true, 300, 1200, 3000) == E::None && t.closestCm() == 150);
-  CHECK(t.update(false, 0, 3000, 3000) == E::None && t.present());  // only 1.8 s gone
-  CHECK(t.update(true, 200, 3500, 3000) == E::None && t.visits() == 1);  // came back: same visit
-  CHECK(t.update(false, 0, 6600, 3000) == E::Left && !t.present());
-  CHECK(t.update(true, 500, 7000, 3000) == E::Arrived && t.visits() == 2 && t.closestCm() == 500);
-
-  char row[96];
-  formatLogRow(row, sizeof(row), 42, E::Arrived, 400, 400, 0, 1);
-  CHECK(strcmp(row, "42,arrived,400,400,0,Moving\n") == 0);
-  formatLogRow(row, sizeof(row), 50, E::Left, 0, 150, 8, 0);
-  CHECK(strcmp(row, "50,left,0,150,8,Nobody\n") == 0);
-}
-
-static RadarReading basicReading(uint8_t state, uint16_t movCm, uint8_t movE, uint16_t stillCm, uint8_t stillE) {
-  RadarReading r;
-  r.state = state;
-  r.movingCm = movCm;
-  r.movingEnergy = movE;
-  r.stillCm = stillCm;
-  r.stillEnergy = stillE;
-  r.detectCm = movCm ? movCm : stillCm;
-  return r;
-}
-
-static void testTargets() {
-  Background none;
-  // A metal object (still, 90 cm) nearer than a walking person (300 cm): the person's distance wins.
-  RadarReading r = basicReading(3, 300, 60, 90, 70);
-  Targets t = pickTargets(r, false, none);
-  CHECK(t.moving && t.movingCm == 300 && t.still && t.stillCm == 90 && t.distanceCm() == 300);
-  // Standing still: the still distance is used.
-  t = pickTargets(basicReading(2, 0, 0, 240, 50), false, none);
-  CHECK(!t.moving && t.still && t.distanceCm() == 240);
-  // Moving-only mode ignores still targets, but says one was there.
-  t = pickTargets(basicReading(2, 0, 0, 240, 50), true, none);
-  CHECK(!t.any() && t.distanceCm() == 0 && t.stillIgnored);
-  t = pickTargets(basicReading(3, 300, 60, 90, 70), true, none);
-  CHECK(t.moving && !t.still && t.distanceCm() == 300);
-  // Nobody
-  t = pickTargets(basicReading(0, 0, 0, 0, 0), false, none);
-  CHECK(!t.any() && !t.stillIgnored && t.distanceCm() == 0);
-
-  // Learning: strongest energy per gate across engineering reports; basic reports are ignored.
-  Background bg;
-  RadarReading e;
-  e.engineering = true;
-  e.gateCount = 9;
-  e.stillGates[1] = 65;  // metal at gate 1 (75-150 cm)
-  e.movingGates[4] = 12;
-  addToBackground(bg, e);
-  e.stillGates[1] = 55;
-  e.movingGates[4] = 18;
-  addToBackground(bg, e);
-  addToBackground(bg, basicReading(2, 0, 0, 100, 99));
-  CHECK(bg.still[1] == 65 && bg.moving[4] == 18 && bg.still[0] == 0);
-  bg.learned = true;
-
-  uint8_t mov[kMaxGates], still[kMaxGates];
-  learnedSensitivity(bg, mov, still);
-  CHECK(still[1] == 75);                 // 65 + 10
-  CHECK(mov[4] == 28);                   // 18 + 10 beats the factory 20
-  CHECK(mov[0] == 50 && still[8] == 20);  // never below the factory levels
-  bg.still[2] = 95;
-  learnedSensitivity(bg, mov, still);
-  CHECK(still[2] == 100);                // capped
-
-  // The metal object at 90 cm (gate 1) is now ignored; a person still at 240 cm isn't.
-  t = pickTargets(basicReading(2, 0, 0, 90, 70), false, bg);
-  CHECK(!t.still);
-  t = pickTargets(basicReading(2, 0, 0, 90, 80), false, bg);  // much stronger than the background
-  CHECK(t.still && t.stillCm == 90);
-  t = pickTargets(basicReading(2, 0, 0, 240, 50), false, bg);
-  CHECK(t.still && t.stillCm == 240);
-  // A weak movement at gate 4 (300-375 cm) is background now; a strong one counts.
-  t = pickTargets(basicReading(1, 310, 25, 0, 0), false, bg);
-  CHECK(!t.moving);
-  t = pickTargets(basicReading(1, 310, 60, 0, 0), false, bg);
-  CHECK(t.moving && t.distanceCm() == 310);
-  // Far beyond the last gate still uses the last gate's background.
-  t = pickTargets(basicReading(1, 900, 60, 0, 0), false, bg);
-  CHECK(t.moving);
-}
-
-static void testDistanceFilter() {
-  DistanceFilter f;
-  CHECK(f.add(200) == 200);
-  CHECK(f.add(210) == 210);              // middle of {200, 210}: upper middle
-  CHECK(f.add(205) == 205);
-  CHECK(f.add(900) == 210);              // one odd report doesn't move it far
-  CHECK(f.add(207) == 207);
-  CHECK(f.add(209) == 209);              // the oldest (200) drops out: 205 207 209 210 900
-  CHECK(f.add(0) == 0);                  // target gone: start over
-  CHECK(f.add(400) == 400);
-}
-
-// ------------------------------------------------------------------ RD-03D / LD2450
+// ------------------------------------------------------------------ RD-03D / LD2450 protocol
 
 // One 8-byte slot with the radars' sign-flag encoding (top bit set = positive).
 static void putSigned(Bytes& out, int value) {
@@ -365,11 +47,11 @@ static void putSigned(Bytes& out, int value) {
   out.push_back((uint8_t)(raw >> 8));
 }
 
-struct Slot {
+struct RawSlot {
   int x, y, speed, res;
 };
 
-static Bytes trackingFrame(const std::vector<Slot>& slots) {
+static Bytes trackingFrame(const std::vector<RawSlot>& slots) {
   Bytes f = {0xAA, 0xFF, 0x03, 0x00};
   for (int i = 0; i < 3; i++) {
     if (i < (int)slots.size()) {
@@ -395,9 +77,7 @@ static std::vector<TrackingReading> feedTracking(TrackingParser& parser, const B
   return got;
 }
 
-static bool near(float a, float b, float tolerance) { return a > b - tolerance && a < b + tolerance; }
-
-static void testTracking() {
+static void testProtocol() {
   // Hi-Link's LD2450 manual example: target 1 at x -782 mm, y 1713 mm, speed -16 cm/s,
   // resolution 320 mm; targets 2 and 3 empty.
   const Bytes manual = {0xAA, 0xFF, 0x03, 0x00, 0x0E, 0x03, 0xB1, 0x86, 0x10, 0x00, 0x40, 0x01, 0x00, 0x00, 0x00,
@@ -413,16 +93,14 @@ static void testTracking() {
     CHECK(near(t.angleDeg(), -24.5f, 0.2f));  // left of center
     CHECK(t.moving());
   }
-  // Our encoder matches the manual's bytes.
   CHECK(trackingFrame({{-782, 1713, -16, 320}}) == manual);
 
-  // Three people; the nearest is found; angles on both sides.
   got = feedTracking(p, trackingFrame({{1000, 1000, 30, 320}, {0, 900, 0, 320}, {-2000, 3464, -50, 320}}));
   CHECK(got.size() == 1);
   if (got.size() == 1) {
     CHECK(got[0].count() == 3 && got[0].nearest() == 1);
     CHECK(near(got[0].tracks[0].angleDeg(), 45.0f, 0.1f) && near(got[0].tracks[2].angleDeg(), -30.0f, 0.1f));
-    CHECK(!got[0].tracks[1].moving() && got[0].tracks[1].valid);  // standing still still counts
+    CHECK(!got[0].tracks[1].moving() && got[0].tracks[1].valid);
     CHECK(got[0].tracks[2].distanceCm() == 400);
   }
 
@@ -431,7 +109,7 @@ static void testTracking() {
   CHECK(got.size() == 1 && got[0].count() == 0 && got[0].nearest() == -1);
 
   // Garbage, a frame with a broken footer, then a good one: only the good one comes through.
-  Bytes stream = {0x00, 0xAA, 0x13, 0xAA, 0xFF, 0x03};  // includes a false start
+  Bytes stream = {0x00, 0xAA, 0x13, 0xAA, 0xFF, 0x03};
   Bytes broken = trackingFrame({{100, 1000, 10, 320}});
   broken[29] = 0x00;
   stream.insert(stream.end(), broken.begin(), broken.end());
@@ -442,33 +120,668 @@ static void testTracking() {
   CHECK(got.size() == 1 && q.badFrames() >= 1);
   if (got.size() == 1) CHECK(got[0].tracks[0].xMm == -300 && got[0].tracks[0].yMm == 2000);
 
-  // Both parsers on one stream (how the firmware tells the radars apart): each finds only its own.
-  Bytes mixed = dataFrame(basicPayload(1, 120, 60, 0, 0, 120));
-  mixed.insert(mixed.end(), good.begin(), good.end());
-  RadarParser presence;
-  TrackingParser tracking;
-  CHECK(feedAll(presence, mixed).size() == 1);
-  CHECK(feedTracking(tracking, mixed).size() == 1);
-
   uint8_t out[16];
   size_t n = trackingCmdMultiTarget(out, sizeof(out));
   CHECK(sameBytes(out, n, {0xFD, 0xFC, 0xFB, 0xFA, 0x02, 0x00, 0x90, 0x00, 0x04, 0x03, 0x02, 0x01}));
   CHECK(trackingCmdMultiTarget(out, 4) == 0);
 }
 
+// ------------------------------------------------------------------ presence, visits, log
+
+static void testPresence() {
+  PresenceTracker t;
+  using E = PresenceTracker::Event;
+  CHECK(t.update(false, 0, 0, 3000) == E::None && !t.present());
+  CHECK(t.update(true, 400, 1000, 3000) == E::Arrived && t.present() && t.visits() == 1);
+  CHECK(t.update(true, 150, 1100, 3000) == E::None && t.closestCm() == 150);
+  CHECK(t.update(true, 300, 1200, 3000) == E::None && t.closestCm() == 150);
+  CHECK(t.update(false, 0, 3000, 3000) == E::None && t.present());       // only 1.8 s gone
+  CHECK(t.update(true, 200, 3500, 3000) == E::None && t.visits() == 1);  // came back: same visit
+  CHECK(t.update(false, 0, 6600, 3000) == E::Left && !t.present());
+  CHECK(t.update(true, 500, 7000, 3000) == E::Arrived && t.visits() == 2 && t.closestCm() == 500);
+
+  char row[128];
+  formatLogRow(row, sizeof(row), "2026-12-23 21:05:33", 42, E::Arrived, 2, 400, 400, 0, 1);
+  CHECK(strcmp(row, "2026-12-23 21:05:33,42,arrived,2,400,400,0,2\n") == 0);
+  formatLogRow(row, sizeof(row), "", 50, E::Left, 0, 0, 150, 8, -1);
+  CHECK(strcmp(row, ",50,left,0,0,150,8,\n") == 0);
+  CHECK(strcmp(logHeader(), "time,uptime_s,event,people,distance_cm,closest_cm,duration_s,zone\n") == 0);
+
+  VisitHistory h;
+  CHECK(h.count() == 0 && h.at(0).startS == 0);
+  h.arrived(10, "21:05", 300, 1);
+  h.update(15, 120, 2);
+  CHECK(h.count() == 1 && h.at(0).ongoing && h.at(0).durationS == 5 && h.at(0).closestCm == 120 &&
+        h.at(0).mostPeople == 2 && strcmp(h.at(0).time, "21:05") == 0);
+  h.left(20);
+  CHECK(!h.at(0).ongoing && h.at(0).durationS == 10);
+  for (int i = 0; i < 25; i++) {
+    h.arrived(100 + i, "", 200, 1);
+    h.left(101 + i);
+  }
+  CHECK(h.count() == VisitHistory::kSize && h.at(0).startS == 124 && h.at(VisitHistory::kSize - 1).startS == 105);
+
+  char t2[16];
+  formatDistance(190, true, t2, sizeof(t2));
+  CHECK(strcmp(t2, "6.2 ft") == 0);
+  formatDistance(305, true, t2, sizeof(t2));
+  CHECK(strcmp(t2, "10 ft") == 0);
+  formatDistance(190, false, t2, sizeof(t2));
+  CHECK(strcmp(t2, "1.9 m") == 0);
+
+  uint8_t r, g, b;
+  ledLevels(0xFF0000, 100, r, g, b);
+  CHECK(r == 255 && g == 0 && b == 0);
+  ledLevels(0xFF0000, 50, r, g, b);
+  CHECK(r > 40 && r < 70);  // gamma: half brightness is ~22 % duty
+}
+
+// ------------------------------------------------------------------ settings
+
+static std::string allSettings(const Settings& s) {
+  char buf[4096];
+  size_t n = formatSettings(s, kFormatSecrets, buf, sizeof(buf));
+  CHECK(n < sizeof(buf));
+  return buf;
+}
+
+static ConfigLine line(const char* text, Settings& s) {
+  char why[80];
+  return applyConfigLine(text, s, why, sizeof(why));
+}
+
+static void testSettings() {
+  Settings s;
+  char why[80], value[96];
+
+  // Every setting survives being written out and read back, in both units.
+  for (int feet = 0; feet < 2; feet++) {
+    Settings a;
+    a.useFeet = feet;
+    a.rangeCm = 650;
+    a.alertCm = 427;
+    a.holdMs = 2250;
+    a.sensitivity = 2;
+    a.smoothing = 0;
+    a.clutterFilter = true;
+    a.ledMode = LedMode::Solid;
+    a.ledColor = 5;
+    a.wifiMode = WifiMode::Home;
+    strcpy(a.wifiSsid, "My Wifi #2");
+    strcpy(a.wifiPassword, "pa\"ss#word\\");
+    strcpy(a.hotspotPassword, "abcd2345");
+    strcpy(a.webPassword, " spaced ");
+    strcpy(a.timezone, "MST7");
+    a.batteryDivider = 320;
+    a.batteryOffsetMv = -45;
+    a.zones[0] = {ZoneType::Ignore, -120, 50, 30, 200};
+    a.zones[2] = {ZoneType::Alert, 100, 300, 250, 500};
+    std::string text = allSettings(a);
+    Settings b;
+    int errLine = 0;
+    CHECK(applyConfigText(text.c_str(), b, &errLine, why, sizeof(why)) == 0);
+    std::string again = allSettings(b);
+    CHECK(text == again);
+    if (text != again) printf("--- written\n%s--- read back\n%s", text.c_str(), again.c_str());
+    // feet -> cm -> feet can round by a centimeter; meters are exact
+    CHECK(feet ? abs(b.alertCm - 427) <= 2 : b.alertCm == 427);
+    CHECK(strcmp(b.wifiPassword, "pa\"ss#word\\") == 0 && strcmp(b.webPassword, " spaced ") == 0);
+    CHECK(strcmp(b.wifiSsid, "My Wifi #2") == 0 && strcmp(b.timezone, "MST7") == 0);
+    CHECK(b.zones[0].type == ZoneType::Ignore && b.zones[0].x1 == -120 && b.zones[2].type == ZoneType::Alert);
+    CHECK(b.zones[1].type == ZoneType::Off && b.hasAlertZones());
+  }
+
+  // config.txt never contains passwords, but does explain each setting.
+  {
+    Settings a;
+    strcpy(a.wifiPassword, "secret123");
+    char buf[8192];
+    size_t n = formatSettings(a, kFormatComments, buf, sizeof(buf));
+    CHECK(n < sizeof(buf) && !strstr(buf, "secret123") && !strstr(buf, "\nwifi_password =") && strstr(buf, "# Show distances"));
+    CHECK(strstr(buf, "wifi_ssid = \"\"") != nullptr);
+    Settings b;
+    int errLine = 0;
+    CHECK(applyConfigText(buf, b, &errLine, why, sizeof(why)) == 0);
+    CHECK(settingIsSecret("wifi_password") && settingIsSecret("WEB_PASSWORD") && !settingIsSecret("wifi_ssid"));
+    // too small a buffer: reports the size needed, still terminated
+    char tiny[16];
+    CHECK(formatSettings(a, kFormatComments, tiny, sizeof(tiny)) == n && strlen(tiny) < sizeof(tiny));
+  }
+
+  // The old version's config.txt still loads (LD2410B lines are accepted and ignored).
+  {
+    const char* old =
+        "units = ft\nalert_distance = 20 ft\nclear_seconds = 3\nbeeps = 2\nbeep_hz = 2600\nrotation = 1\n"
+        "log = on\nmirror = off\nstill_targets = on\nled_brightness = 100\nled_invert = off\n"
+        "# sensor_range = 20 ft\nsensor_range = 15 ft\nsensor_hold_seconds = 5\n";
+    Settings b;
+    int errLine = 0;
+    CHECK(applyConfigText(old, b, &errLine, why, sizeof(why)) == 0);
+    CHECK(b.alertCm == 610 && b.useFeet && b.beepCount == 2);
+  }
+
+  // Values, errors and edge cases.
+  CHECK(line("  # just a comment", s) == ConfigLine::Blank);
+  CHECK(line("", s) == ConfigLine::Blank);
+  CHECK(line("units = M   # meters", s) == ConfigLine::Applied && !s.useFeet);
+  CHECK(line("range = 5.5 m", s) == ConfigLine::Applied && s.rangeCm == 550);
+  CHECK(line("range = 30 ft", s) == ConfigLine::Error);  // past 8 m
+  CHECK(line("range = 5", s) == ConfigLine::Error);      // needs a unit
+  CHECK(line("alert_distance = 250 cm", s) == ConfigLine::Applied && s.alertCm == 250);
+  CHECK(line("field_of_view = 45", s) == ConfigLine::Applied && s.fovDeg == 45);
+  CHECK(line("field_of_view = 70", s) == ConfigLine::Error);
+  CHECK(line("sensitivity = Strict", s) == ConfigLine::Applied && s.sensitivity == 2);
+  CHECK(line("sensitivity = max", s) == ConfigLine::Error);
+  CHECK(line("hold_time = 0.25", s) == ConfigLine::Applied && s.holdMs == 250);
+  CHECK(line("hold_time = 11", s) == ConfigLine::Error);
+  CHECK(line("led = status", s) == ConfigLine::Applied && s.ledMode == LedMode::Status);
+  CHECK(line("led_color = purple", s) == ConfigLine::Applied && s.ledColor == 5);
+  CHECK(line("rotation = 2", s) == ConfigLine::Error);
+  CHECK(line("theme = blue", s) == ConfigLine::Applied && s.theme == 1);
+  CHECK(line("wifi = home", s) == ConfigLine::Applied && s.wifiMode == WifiMode::Home);
+  CHECK(line("wifi_password = short", s) == ConfigLine::Error);
+  CHECK(line("wifi_password = abc#1234", s) == ConfigLine::Applied && strcmp(s.wifiPassword, "abc#1234") == 0);
+  CHECK(line("wifi_password = abc #1234", s) == ConfigLine::Error);  // " #" starts a comment: "abc"
+  CHECK(line("wifi_password = \"abc #1234\"", s) == ConfigLine::Applied && strcmp(s.wifiPassword, "abc #1234") == 0);
+  CHECK(line("wifi_ssid = \"Cafe \\\"Wifi\\\"\"", s) == ConfigLine::Applied && strcmp(s.wifiSsid, "Cafe \"Wifi\"") == 0);
+  CHECK(line("wifi_ssid = 123456789012345678901234567890123", s) == ConfigLine::Error);  // 33 chars
+  CHECK(line("hostname = Front-Door", s) == ConfigLine::Applied && strcmp(s.hostname, "front-door") == 0);
+  CHECK(line("hostname = bad_name", s) == ConfigLine::Error);
+  CHECK(line("hostname = -x", s) == ConfigLine::Error);
+  CHECK(line("timezone = Eastern", s) == ConfigLine::Applied && strcmp(s.timezone, "EST5EDT,M3.2.0,M11.1.0") == 0);
+  CHECK(formatSetting("timezone", s, value, sizeof(value)) && strcmp(value, "eastern") == 0);
+  CHECK(line("timezone = 5", s) == ConfigLine::Error);
+  CHECK(line("battery_divider = 3.2", s) == ConfigLine::Applied && s.batteryDivider == 320);
+  CHECK(line("battery_offset = -0.05", s) == ConfigLine::Applied && s.batteryOffsetMv == -50);
+  CHECK(line("zone1 = alert, 50, 400, -50, 100", s) == ConfigLine::Applied);  // corners in any order
+  CHECK(s.zones[0].type == ZoneType::Alert && s.zones[0].x1 == -50 && s.zones[0].x2 == 50 && s.zones[0].y1 == 100 &&
+        s.zones[0].y2 == 400);
+  CHECK(s.zones[0].contains(0, 200) && !s.zones[0].contains(60, 200));
+  CHECK(line("zone2 = ignore, 0, 0, 5, 300", s) == ConfigLine::Error);   // too thin
+  CHECK(line("zone2 = ignore, 0, -10, 50, 300", s) == ConfigLine::Error);  // behind the radar
+  CHECK(line("zone2 = ignore, 0, 10", s) == ConfigLine::Error);
+  CHECK(line("zone1 = off", s) == ConfigLine::Applied && !s.zones[0].active());
+  CHECK(line("nonsense = 1", s) == ConfigLine::Error);
+  CHECK(line("no equals sign", s) == ConfigLine::Error);
+  char longLine[300];
+  memset(longLine, 'a', sizeof(longLine) - 1);
+  longLine[sizeof(longLine) - 1] = '\0';
+  CHECK(line(longLine, s) == ConfigLine::Error);
+  CHECK(applySetting("beeps", "4", s, why, sizeof(why)) == ConfigLine::Applied && s.beepCount == 4);
+  CHECK(applySetting("beeps", "11", s, why, sizeof(why)) == ConfigLine::Error && strstr(why, "0 to 10"));
+  CHECK(!formatSetting("nonsense", s, value, sizeof(value)));
+
+  int errLine = 0;
+  CHECK(applyConfigText("units = ft\r\nbeeps = 99\nbad\n", s, &errLine, why, sizeof(why)) == 2 && errLine == 2);
+
+  // Keys are listed once each, and each one formats.
+  for (int i = 0; i < settingKeyCount(); i++) {
+    CHECK(formatSetting(settingKey(i), s, value, sizeof(value)));
+    for (int j = i + 1; j < settingKeyCount(); j++) CHECK(strcmp(settingKey(i), settingKey(j)) != 0);
+  }
+  CHECK(settingKey(settingKeyCount()) == nullptr);
+
+  // Hotspot passwords: 8 characters with nothing easy to confuse.
+  static uint32_t seed = 1;
+  char pw[9];
+  makeHotspotPassword(pw, [] { return seed = seed * 1103515245u + 12345u; });
+  CHECK(strlen(pw) == 8 && !strpbrk(pw, "01lo"));
+  Settings h;
+  CHECK(applySetting("hotspot_password", pw, h, why, sizeof(why)) == ConfigLine::Applied);
+  CHECK(textHash("abc", 3) != textHash("abd", 3));
+}
+
+// ------------------------------------------------------------------ tracker
+
+struct Sim {
+  PersonTracker tracker;
+  TrackerConfig cfg;
+  uint32_t now = 1000;
+  std::mt19937 rng{42};
+  float noise = 0;  // mm, uniform +/-
+
+  explicit Sim(const Settings& s = Settings()) : cfg(trackerConfigFrom(s)) {}
+
+  void step(std::vector<std::pair<float, float>> pts, int speed = 50) {
+    Detection d[3];
+    int n = 0;
+    std::uniform_real_distribution<float> u(-noise, noise);
+    for (auto& p : pts) {
+      if (n == 3) break;
+      d[n].xMm = (int16_t)(p.first + (noise > 0 ? u(rng) : 0));
+      d[n].yMm = (int16_t)(p.second + (noise > 0 ? u(rng) : 0));
+      d[n].speedCmS = (int16_t)speed;
+      n++;
+    }
+    tracker.update(d, n, now, cfg);
+    now += 100;
+  }
+  int count() const { return tracker.peopleCount(); }
+  Person first() const {
+    Person p[PersonTracker::kMaxPeople];
+    int n = tracker.people(p, PersonTracker::kMaxPeople);
+    return n ? p[0] : Person();
+  }
+  std::vector<Person> all() const {
+    Person p[PersonTracker::kMaxPeople];
+    int n = tracker.people(p, PersonTracker::kMaxPeople);
+    return std::vector<Person>(p, p + n);
+  }
+};
+
+static void testTrackerBasics() {
+  // A person walking toward the radar at 1 m/s, with +/-150 mm of jitter.
+  Sim sim;
+  sim.noise = 150;
+  CHECK(sim.count() == 0);
+  sim.step({{300, 4000}});
+  CHECK(sim.count() == 0);  // one report isn't enough
+  sim.step({{300, 3900}});
+  CHECK(sim.count() == 0);
+  sim.step({{300, 3800}});
+  CHECK(sim.count() == 1);  // normal: 3 of 5
+  uint8_t id = sim.first().id;
+  CHECK(id > 0);
+  double errRaw = 0, errSmooth = 0;
+  int samples = 0;
+  for (int i = 3; i < 30; i++) {
+    float y = 4000 - i * 100;
+    sim.step({{300, y}});
+    Person p = sim.first();
+    CHECK(sim.count() == 1 && p.id == id && !p.coasting);
+    if (i > 8) {
+      errSmooth += fabs(p.yMm - (y)) + fabs(p.xMm - 300);
+      errRaw += sim.noise / 2 * 2;  // mean |uniform(-n, n)| per axis = n/2
+      samples++;
+    }
+  }
+  CHECK(errSmooth < errRaw * 0.85);  // smoothing takes out a good part of the jitter
+  Person p = sim.first();
+  CHECK(p.vyMmS < -600 && p.vyMmS > -1400 && p.moving());  // about 1 m/s toward the radar
+  CHECK(near(p.distanceMm(), hypotf(300, 1100), 250));
+
+  // Fast sensitivity shows them after 2 reports; strict after 5.
+  Settings fast;
+  fast.sensitivity = 0;
+  Sim f(fast);
+  f.step({{0, 2000}});
+  f.step({{0, 2000}});
+  CHECK(f.count() == 1);
+  Settings strict;
+  strict.sensitivity = 2;
+  Sim st(strict);
+  for (int i = 0; i < 4; i++) st.step({{0, 2000}});
+  CHECK(st.count() == 0);
+  st.step({{0, 2000}});
+  CHECK(st.count() == 1);
+}
+
+static void testTrackerDropouts() {
+  // Lost for 0.8 s with a 1.5 s hold: same person afterwards, coasting meanwhile.
+  Sim sim;
+  for (int i = 0; i < 10; i++) sim.step({{-500 + i * 50.0f, 2500}});
+  uint8_t id = sim.first().id;
+  for (int i = 0; i < 8; i++) {
+    sim.step({});
+    CHECK(sim.count() == 1 && sim.first().coasting);
+  }
+  sim.step({{-500 + 18 * 50.0f, 2500}});
+  CHECK(sim.count() == 1 && sim.first().id == id && !sim.first().coasting);
+  // Gone for longer than the hold time: they go.
+  for (int i = 0; i < 16; i++) sim.step({});
+  CHECK(sim.count() == 0);
+
+  // A one-off reflection never shows up; neither does one in every third report.
+  Sim spurious;
+  spurious.step({{1000, 1000}});
+  for (int i = 0; i < 5; i++) spurious.step({});
+  CHECK(spurious.count() == 0);
+  for (int i = 0; i < 12; i++) spurious.step(i % 3 ? std::vector<std::pair<float, float>>{}
+                                                    : std::vector<std::pair<float, float>>{{-2000, 3000}});
+  CHECK(spurious.count() == 0);
+
+  // reset(): everyone forgotten
+  sim.tracker.reset();
+  CHECK(sim.count() == 0);
+}
+
+static void testTrackerCrossing() {
+  // Two people crossing paths 50 cm apart, and the radar reporting them in either slot.
+  Sim sim;
+  sim.noise = 60;
+  uint8_t idA = 0, idB = 0;
+  for (int i = 0; i <= 30; i++) {
+    float ax = -1500 + i * 100.0f, bx = 1500 - i * 100.0f;
+    if (i % 3 == 0) {
+      sim.step({{bx, 2500}, {ax, 2000}});
+    } else {
+      sim.step({{ax, 2000}, {bx, 2500}});
+    }
+    auto people = sim.all();
+    if (i == 5) {
+      CHECK(people.size() == 2);
+      for (auto& p : people) (p.xMm < 0 ? idA : idB) = p.id;
+      CHECK(idA && idB && idA != idB);
+    }
+    if (i > 5) CHECK(people.size() == 2);
+  }
+  // A ended up on the right at 2 m, B on the left at 2.5 m.
+  for (auto& p : sim.all()) {
+    if (p.id == idA) CHECK(p.xMm > 1000 && near(p.yMm, 2000, 200));
+    if (p.id == idB) CHECK(p.xMm < -1000 && near(p.yMm, 2500, 200));
+  }
+
+  // The radar reporting the same person twice, a few cm apart: one person.
+  Sim twice;
+  for (int i = 0; i < 10; i++) twice.step({{0, 2000.0f + i * 30}, {60, 2050.0f + i * 30}});
+  CHECK(twice.count() == 1);
+}
+
+static void testTrackerFilters() {
+  // Range and field of view.
+  Settings s;
+  s.rangeCm = 400;
+  s.fovDeg = 30;
+  Sim sim(s);
+  for (int i = 0; i < 6; i++) sim.step({{0, 4500}, {2000, 2000}, {300, 2000}});  // too far, 45 degrees, ok
+  CHECK(sim.count() == 1 && near(sim.first().xMm, 300, 50));
+  RawReport raw[3];
+  CHECK(sim.tracker.raw(raw, 3) == 3 && raw[0].fate == RawFate::OutOfRange && raw[1].fate == RawFate::OutOfRange &&
+        raw[2].fate == RawFate::Used);
+
+  // Ignore zone (a fan at 1 m right, 2 m ahead) and still targets.
+  Settings z;
+  z.zones[1] = {ZoneType::Ignore, 50, 150, 150, 250};
+  z.stillTargets = false;
+  Sim zs(z);
+  for (int i = 0; i < 6; i++) {
+    Detection d[3] = {{1000, 2000, 40}, {-1000, 2000, 0}, {-500, 3000, 30}};
+    zs.tracker.update(d, 3, zs.now, zs.cfg);
+    zs.now += 100;
+  }
+  CHECK(zs.count() == 1 && near(zs.first().xMm, -500, 50));
+  CHECK(zs.tracker.raw(raw, 3) == 3 && raw[0].fate == RawFate::IgnoreZone && raw[1].fate == RawFate::Still);
+
+  // Alert zones: which one each person is in.
+  Settings a;
+  a.zones[3] = {ZoneType::Alert, -100, 100, 100, 300};
+  Sim as(a);
+  for (int i = 0; i < 6; i++) as.step({{0, 2000}, {-2000, 3000}});
+  auto people = as.all();
+  CHECK(people.size() == 2 && people[0].alertZone == 3 && people[1].alertZone == -1);
+  CHECK(alertZoneAt(a.zones, 0, 2000) == 3 && alertZoneAt(a.zones, 0, 3500) == -1);
+}
+
+static void testTrackerGhosts() {
+  // A person, and an echo 1.2 m behind them at the same angle that moves with them.
+  Sim sim;
+  for (int i = 0; i < 4; i++) sim.step({{500, 2000.0f - i * 50}});
+  CHECK(sim.count() == 1);
+  for (int i = 4; i < 30; i++) {
+    float y = 2000.0f - i * 50;
+    sim.step({{500, y}, {500 * (y + 1200) / y, y + 1200}});
+    CHECK(sim.count() == 1);
+  }
+  CHECK(sim.tracker.hiddenCount() == 1);
+  // The "echo" walks off on its own: once it's been away from the person for about a second,
+  // it's a person too.
+  int shownAt = -1;
+  float ex = 500 * (550.0f + 1200) / 550, ey = 1750;
+  for (int i = 0; i < 30; i++) {
+    ex -= 120;
+    sim.step({{500, 550}, {ex, ey}});
+    if (shownAt < 0 && sim.count() == 2) shownAt = i;
+  }
+  printf("  ghost became a person after %d reports\n", shownAt);
+  CHECK(shownAt >= 8 && shownAt <= 20);
+
+  // With the filter off, the echo shows as a second person.
+  Settings off;
+  off.ghostFilter = false;
+  Sim plain(off);
+  for (int i = 0; i < 4; i++) plain.step({{500, 2000}});
+  for (int i = 0; i < 6; i++) plain.step({{500, 2000}, {800, 3200}});
+  CHECK(plain.count() == 2);
+}
+
+static void testTrackerClutter() {
+  Settings s;
+  s.clutterFilter = true;
+  s.clutterSeconds = 10;
+  Sim sim(s);
+  sim.noise = 100;
+  // A fan: reported at the same spot, jittering, for 15 s.
+  for (int i = 0; i < 95; i++) {
+    sim.step({{1000, 1500}});
+    if (i == 20) CHECK(sim.count() == 1);  // until it's been there 10 s, it counts
+  }
+  CHECK(sim.count() == 1);
+  for (int i = 0; i < 10; i++) sim.step({{1000, 1500}});
+  CHECK(sim.count() == 0);
+  float xs[4], ys[4];
+  CHECK(sim.tracker.clutterSpots(xs, ys, 4) == 1 && near(xs[0], 1000, 200));
+  // It's still hidden if the radar loses it for a while and finds it again.
+  for (int i = 0; i < 30; i++) sim.step({});
+  for (int i = 0; i < 10; i++) {
+    sim.step({{1000, 1500}});
+    CHECK(sim.count() == 0);
+  }
+  // A person walking past the fan still shows up.
+  for (int i = 0; i < 20; i++) sim.step({{1000, 1500}, {-1500 + i * 150.0f, 1800}});
+  CHECK(sim.count() == 1 && sim.first().xMm > 1000);
+
+  // Off: the fan is a "person" forever.
+  Sim plain;
+  for (int i = 0; i < 150; i++) plain.step({{1000, 1500}});
+  CHECK(plain.count() == 1);
+}
+
+// ------------------------------------------------------------------ firmware files
+
+static Bytes appImage(size_t size, const char* version, uint16_t chip = 0, bool tag = true, uint32_t seed = 7) {
+  Bytes b(size);
+  std::mt19937 rng(seed);
+  for (auto& v : b) v = (uint8_t)rng();
+  b[0] = 0xE9;
+  b[12] = (uint8_t)chip;
+  b[13] = (uint8_t)(chip >> 8);
+  const uint32_t descMagic = 0xABCD5432;
+  memcpy(&b[0x20], &descMagic, 4);
+  FirmwareTag t = {};
+  if (tag) memcpy(t.magic, kFirmwareTagMagic, sizeof(kFirmwareTagMagic));
+  snprintf(t.version, sizeof(t.version), "%s", version);
+  snprintf(t.board, sizeof(t.board), "%s", FW_BOARD);
+  snprintf(t.built, sizeof(t.built), "2026-12-23 21:05 UTC");
+  memcpy(&b[kFirmwareTagOffset], &t, sizeof(t));
+  return b;
+}
+
+static Bytes fullImage(const Bytes& app) {
+  Bytes b(kAppOffsetInFullImage, 0xFF);
+  b[0x1000] = 0xE9;  // bootloader
+  b.insert(b.end(), app.begin(), app.end());
+  return b;
+}
+
+struct FakeSink : FirmwareSink {
+  Bytes got;
+  bool began = false, ended = false, aborted = false, failEnd = false;
+  bool begin() override {
+    began = true;
+    return true;
+  }
+  bool write(const uint8_t* d, size_t n) override {
+    got.insert(got.end(), d, d + n);
+    return true;
+  }
+  bool end() override {
+    ended = true;
+    return !failEnd;
+  }
+  void abort() override { aborted = true; }
+  const char* error() override { return "bad checksum"; }
+};
+
+// Streams `file` in random-sized pieces, like a web upload or SD card reads.
+static bool streamFile(FirmwareStream& fs, const Bytes& file, uint32_t seed) {
+  std::mt19937 rng(seed);
+  size_t pos = 0;
+  while (pos < file.size()) {
+    size_t n = 1 + rng() % 3000;
+    if (n > file.size() - pos) n = file.size() - pos;
+    if (!fs.write(&file[pos], n)) return false;
+    pos += n;
+  }
+  return fs.finish();
+}
+
+static void testFirmwareImage() {
+  Bytes app = appImage(200000, "2.1.0");
+  ImageInfo info;
+  CHECK(checkAppHeader(app.data(), app.size(), &info) == ImageCheck::Ok && strcmp(info.version, "2.1.0") == 0);
+  CHECK(strcmp(info.built, "2026-12-23 21:05 UTC") == 0);
+  bool full = true;
+  CHECK(inspectFile(app.data(), app.size(), &full, &info) == ImageCheck::Ok && !full);
+  Bytes whole = fullImage(app);
+  CHECK(inspectFile(whole.data(), whole.size(), &full, &info) == ImageCheck::Ok && full);
+  CHECK(inspectFile(whole.data(), 0x8000, &full, &info) == ImageCheck::TooSmall);
+
+  Bytes s3 = appImage(5000, "2.1.0", 0x0009);
+  CHECK(checkAppHeader(s3.data(), s3.size(), nullptr) == ImageCheck::WrongChip);
+  Bytes other = appImage(5000, "", 0, false);
+  CHECK(checkAppHeader(other.data(), other.size(), nullptr) == ImageCheck::OtherProgram);
+  Bytes text(5000, 'x');
+  CHECK(inspectFile(text.data(), text.size(), &full, nullptr) == ImageCheck::NotFirmware);
+
+  // Streaming the update file and the full image both install exactly the app.
+  for (int kind = 0; kind < 2; kind++) {
+    for (uint32_t seed = 1; seed <= 5; seed++) {
+      FakeSink sink;
+      FirmwareStream fs(sink);
+      CHECK(streamFile(fs, kind ? whole : app, seed));
+      CHECK(sink.got == app && sink.ended && !sink.aborted && fs.fullImage() == (kind == 1));
+      CHECK(strcmp(fs.info().version, "2.1.0") == 0);
+    }
+  }
+  // Anything else is refused before a byte is written.
+  struct Case {
+    Bytes file;
+    const char* message;
+  } bad[] = {{s3, "different ESP32"}, {other, "not Human Detector"}, {text, "isn't ESP32"}, {Bytes(100, 0xE9), "too small"}};
+  for (auto& c : bad) {
+    FakeSink sink;
+    FirmwareStream fs(sink);
+    CHECK(!streamFile(fs, c.file, 3) && fs.failed() && !sink.began && sink.got.empty());
+    CHECK(strstr(fs.message(), c.message) != nullptr);
+  }
+  // A full image whose bootloader isn't where it should be.
+  Bytes broken = whole;
+  broken[0x1000] = 0x00;
+  {
+    FakeSink sink;
+    FirmwareStream fs(sink);
+    CHECK(!streamFile(fs, broken, 4) && !sink.began);
+  }
+  // The final check failing (corrupted download) is reported; an abort mid-way cancels.
+  {
+    FakeSink sink;
+    sink.failEnd = true;
+    FirmwareStream fs(sink);
+    CHECK(!streamFile(fs, app, 5) && strstr(fs.message(), "bad checksum"));
+  }
+  {
+    FakeSink sink;
+    FirmwareStream fs(sink);
+    CHECK(fs.write(app.data(), 4096));
+    fs.abort();
+    CHECK(sink.aborted && fs.failed() && !fs.write(app.data() + 4096, 10));
+  }
+
+  CHECK(compareVersions("2.0.0", "2.0.0") == 0);
+  CHECK(compareVersions("2.0.1", "2.0.0") > 0);
+  CHECK(compareVersions("2.0.9", "2.0.10") < 0);
+  CHECK(compareVersions("10.0", "9.9.9") > 0);
+  CHECK(compareVersions("2.1", "2.1.0") == 0);
+}
+
+// ------------------------------------------------------------------ touch + battery
+
+static void testCalibration() {
+  // A made-up panel: rotated a little, mirrored in x, offset.
+  auto rawFor = [](float sx, float sy, float& rx, float& ry) {
+    rx = 3800 - sx * 10.5f + sy * 0.4f;
+    ry = 300 + sy * 14.2f - sx * 0.3f;
+  };
+  float rx[3], ry[3], tx[3], ty[3];
+  for (int i = 0; i < 3; i++) {
+    int sx, sy;
+    calTarget(i, 1, sx, sy, tx[i], ty[i]);
+    CHECK(sx == kCalX[i] && tx[i] == kCalX[i]);
+    rawFor(tx[i], ty[i], rx[i], ry[i]);
+  }
+  TouchCal cal;
+  CHECK(solveTouchCal(rx, ry, tx, ty, cal));
+  for (int i = 0; i < 20; i++) {
+    float sx = (i * 37) % 320, sy = (i * 53) % 240, a, b;
+    rawFor(sx, sy, a, b);
+    int x, y;
+    touchToScreen(cal, a, b, 1, x, y);
+    CHECK(abs(x - (int)sx) <= 1 && abs(y - (int)sy) <= 1);
+    touchToScreen(cal, a, b, 3, x, y);  // upside down
+    CHECK(abs(x - (319 - (int)sx)) <= 1 && abs(y - (239 - (int)sy)) <= 1);
+  }
+  // Calibrating with the screen upside down gives the same calibration.
+  {
+    float rx3[3], ry3[3], tx3[3], ty3[3];
+    for (int i = 0; i < 3; i++) {
+      int sx, sy;
+      calTarget(i, 3, sx, sy, tx3[i], ty3[i]);
+      CHECK(sx == kCalX[i] && near(tx3[i], 319 - kCalX[i], 0.01f));
+      rawFor(tx3[i], ty3[i], rx3[i], ry3[i]);  // the panel is where it is: raw follows landscape
+    }
+    TouchCal cal3;
+    CHECK(solveTouchCal(rx3, ry3, tx3, ty3, cal3) && near(cal3.a, cal.a, 1e-4f) && near(cal3.f, cal.f, 0.05f));
+  }
+  // Three taps in one spot: no calibration.
+  float same[3] = {2000, 2000, 2000};
+  TouchCal unchanged;
+  CHECK(!solveTouchCal(same, same, tx, ty, unchanged));
+  CHECK(touchCalLooksSane(TouchCal()));
+  TouchCal nan;
+  nan.a = NAN;
+  CHECK(!touchCalLooksSane(nan));
+  int x, y;
+  touchToScreen(TouchCal(), 9999, -50, 1, x, y);
+  CHECK(x == 319 && y == 0);  // clamped
+
+  CHECK(near(batteryVolts(2050, 200, 0), 4.10f, 0.001f));
+  CHECK(near(batteryVolts(2050, 200, -100), 4.00f, 0.001f));
+  CHECK(batteryPercent(4.25f) == 100 && batteryPercent(3.0f) == 0);
+  CHECK(batteryPercent(3.80f) == 50 && batteryPercent(3.725f) > 25 && batteryPercent(3.725f) < 38);
+  int last = -1;
+  for (float v = 3.2f; v < 4.3f; v += 0.01f) {  // never goes down as the voltage goes up
+    int p = batteryPercent(v);
+    CHECK(p >= last);
+    last = p;
+  }
+}
+
 int main() {
-  testTracking();
-  testCommands();
-  testTargets();
-  testDistanceFilter();
-  testParser();
-  testConfig();
-  testFormatting();
-  testTracker();
+  testProtocol();
+  testPresence();
+  testSettings();
+  testTrackerBasics();
+  testTrackerDropouts();
+  testTrackerCrossing();
+  testTrackerFilters();
+  testTrackerGhosts();
+  testTrackerClutter();
+  testFirmwareImage();
+  testCalibration();
   if (failures) {
-    printf("%d check(s) failed\n", failures);
+    printf("%d of %d checks failed\n", failures, checks);
     return 1;
   }
-  printf("All host tests passed\n");
+  printf("All %d host checks passed\n", checks);
   return 0;
 }

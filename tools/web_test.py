@@ -1,0 +1,146 @@
+#!/usr/bin/env python3
+"""Tests the web app (web/index.html) in a real browser against tools/mock_server.py.
+
+    pip install playwright && playwright install chromium
+    python3 tools/web_test.py                 # run the checks
+    python3 tools/web_test.py --screenshots   # and save docs/images/web-*.png
+
+Goes through what a phone user does: watches the live view, changes settings, draws a zone,
+joins a home network, checks and uploads a firmware file. Fails on any script error.
+"""
+import json
+import os
+import subprocess
+import sys
+import time
+import urllib.request
+
+from playwright.sync_api import sync_playwright
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+PORT = 8099
+BASE = "http://localhost:%d" % PORT
+SHOTS = "--screenshots" in sys.argv
+
+
+def settings():
+    return json.load(urllib.request.urlopen(BASE + "/api/settings"))
+
+
+def shot(page, name, height=760):
+    if not SHOTS:
+        return
+    from PIL import Image
+
+    path = os.path.join(ROOT, "docs", "images", "web-%s.png" % name)
+    page.screenshot(path=path, full_page=True)
+    img = Image.open(path).convert("RGB")
+    img = img.crop((0, 0, img.width, min(img.height, height * 2)))
+    img.quantize(colors=128, method=Image.Quantize.MEDIANCUT).save(path, optimize=True)
+
+
+def find_firmware():
+    for path in (os.path.join(ROOT, ".pio", "build", "cyd", "firmware.bin"),
+                 os.path.join(ROOT, "prebuilt", "cyd-human-detector-update.bin")):
+        if os.path.exists(path):
+            return path
+    sys.exit("No firmware .bin to upload: build it first (pio run)")
+
+
+def main():
+    server = subprocess.Popen([sys.executable, os.path.join(ROOT, "tools", "mock_server.py"), str(PORT), "--quiet"])
+    time.sleep(1)
+    problems = []
+    try:
+        with sync_playwright() as pw:
+            chrome = "/usr/bin/google-chrome"
+            browser = pw.chromium.launch(executable_path=chrome if os.path.exists(chrome) else None,
+                                         args=["--no-sandbox"])
+            ctx = browser.new_context(viewport={"width": 390, "height": 844}, device_scale_factor=2, is_mobile=True,
+                                      has_touch=True)
+            page = ctx.new_page()
+            # 400s are the board refusing bad input, which the test does on purpose
+            page.on("console", lambda m: m.type == "error" and "status of 400" not in m.text and
+                    problems.append("console: " + m.text))
+            page.on("pageerror", lambda e: problems.append("script error: " + str(e)))
+
+            page.goto(BASE)
+            page.wait_for_function("document.querySelector('#sub').textContent.includes('v2.')", timeout=8000)
+            time.sleep(1.5)
+            assert page.text_content("#pill") in ("PERSON", "2 HERE"), page.text_content("#pill")
+            shot(page, "live")
+
+            page.click("nav button[data-s=settings]")
+            time.sleep(0.3)
+            shot(page, "settings")
+            page.select_option("select[data-k=sensitivity]", "strict")
+            page.wait_for_selector("#toast.on", timeout=3000)
+            assert settings()["sensitivity"] == "strict"
+            page.eval_on_selector("input[data-k=alert_distance]",
+                                  "e=>{e.value=12;e.dispatchEvent(new Event('input'));e.dispatchEvent(new Event('change'))}")
+            time.sleep(0.5)
+            assert settings()["alert_distance"] == "12 ft", settings()["alert_distance"]
+            page.click("input[data-k=clutter_filter] + i")
+            time.sleep(0.5)
+            assert settings()["clutter_filter"] == "on", "tapping a switch didn't change it"
+
+            page.click("nav button[data-s=zones]")
+            time.sleep(0.5)
+            box = page.locator("#zcanvas").bounding_box()
+            k = box["width"] / 320
+            page.mouse.move(box["x"] + 90 * k, box["y"] + 110 * k)
+            page.mouse.down()
+            for i in range(1, 11):
+                page.mouse.move(box["x"] + (90 + 4 * i) * k, box["y"] + (110 + 3 * i) * k)
+            page.mouse.up()
+            time.sleep(0.3)
+            assert "Zone 2" in page.text_content("#zlist"), page.text_content("#zlist")
+            page.select_option("select[data-zt='1']", "alert")
+            page.click("#zsave")
+            time.sleep(0.6)
+            assert settings()["zone2"].startswith("alert,"), settings()["zone2"]
+            time.sleep(2)
+            shot(page, "zones")
+
+            page.click("nav button[data-s=wifi]")
+            page.click("#scan")
+            page.wait_for_selector(".net", timeout=6000)
+            page.click(".net[data-ssid=Home]")
+            page.fill("#joinPw", "short")
+            page.click("#joinGo")
+            page.wait_for_selector("#joinMsg .err", timeout=3000)  # too short a password
+            page.click(".net[data-ssid=Home]")
+            page.fill("#joinPw", "secret123")
+            page.click("#joinGo")
+            page.wait_for_selector("#joinMsg .ok", timeout=15000)
+            shot(page, "wifi", 900)
+
+            page.click("nav button[data-s=update]")
+            time.sleep(0.4)
+            bad = os.path.join(ROOT, "web", "index.html")
+            page.set_input_files("#file", bad)
+            page.wait_for_selector("#fileInfo .err", timeout=3000)
+            assert not page.is_enabled("#upGo")
+            page.set_input_files("#file", find_firmware())
+            page.wait_for_function("document.querySelector('#fileInfo').textContent.includes('Version')", timeout=3000)
+            assert page.is_enabled("#upGo")
+            page.click("#upGo")
+            page.wait_for_function("document.querySelector('#fileInfo').textContent.includes('Installed')",
+                                   timeout=10000)
+            page.wait_for_function("document.querySelector('#banner').textContent.includes('Back up')", timeout=15000)
+            shot(page, "update", 560)
+
+            page.click("nav button[data-s=log]")
+            time.sleep(0.4)
+            assert "here now" in page.text_content("#visits")
+            browser.close()
+    finally:
+        server.terminate()
+    if problems:
+        print("Web app test FAILED:\n  " + "\n  ".join(problems))
+        sys.exit(1)
+    print("Web app test passed")
+
+
+if __name__ == "__main__":
+    main()

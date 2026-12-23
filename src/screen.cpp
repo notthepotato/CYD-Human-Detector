@@ -4,9 +4,10 @@
 #include <Adafruit_ILI9341.h>
 #include <Arduino.h>
 #include <SPI.h>
+#include <math.h>
 
-#include "canvas8.h"
 #include "pins.h"
+#include "radar_view.h"
 
 namespace screen {
 namespace {
@@ -18,12 +19,8 @@ Canvas8 gCanvas;
 bool gCanvasOk = false;
 uint32_t gRowHash[Canvas8::H];  // what each row looked like when it was last sent
 uint16_t gLine[Canvas8::W];
-
-constexpr uint32_t kFrameMs = 33;  // ~30 frames a second
+constexpr uint32_t kFrameMs = 33;
 uint32_t gLastFrameMs = 0;
-float gDotCm = 0;  // LD2410B: where the dot is drawn: glides toward the latest distance
-view::TrackAnim gTracks;  // RD-03D / LD2450: the dots and their trails
-uint32_t gLastFrames = 0;  // radar reports seen at the last frame
 
 uint32_t hashRow(const uint8_t* p) {
   uint32_t h = 2166136261u;  // FNV-1a
@@ -44,27 +41,6 @@ void sendRows(int y, int count) {
   }
 }
 
-// Sends the rows that changed since the last frame (or every row).
-void push(bool all) {
-  tft.startWrite();
-  int runStart = -1;
-  for (int y = 0; y <= Canvas8::H; y++) {
-    bool changed = false;
-    if (y < Canvas8::H) {
-      uint32_t h = hashRow(gCanvas.row(y));
-      changed = all || h != gRowHash[y];
-      gRowHash[y] = h;
-    }
-    if (changed && runStart < 0) runStart = y;
-    if (!changed && runStart >= 0) {
-      sendRows(runStart, y - runStart);
-      runStart = -1;
-    }
-  }
-  tft.endWrite();
-}
-
-// Only if the 75 KB screen image couldn't be allocated (it should always fit).
 void showMemoryError() {
   tft.fillScreen(ILI9341_BLACK);
   tft.setTextColor(ILI9341_YELLOW);
@@ -77,75 +53,63 @@ void showMemoryError() {
 
 }  // namespace
 
-void begin(uint8_t rotation, bool invertColors, uint8_t brightness) {
+bool begin(uint8_t rotation, bool invertColors, uint8_t brightnessPercent) {
+  ledcAttach(Pin::TftBacklight, 5000, 8);
+  setBrightness(0);  // dark until the first frame is ready
   gTftSpi.begin(Pin::TftSck, Pin::TftMiso, Pin::TftMosi, Pin::TftCs);
   tft.begin();
   tft.setRotation(rotation);
   tft.invertDisplay(invertColors);
-  ledcAttach(Pin::TftBacklight, 5000, 8);
-  setBrightness(brightness);
   gCanvasOk = gCanvas.begin();
   if (!gCanvasOk) {
     Serial.println("Not enough memory for the screen image");
     showMemoryError();
   }
+  setBrightness(brightnessPercent);
+  return gCanvasOk;
+}
+
+void setRotation(uint8_t rotation) {
+  tft.setRotation(rotation);
+  present(true);
 }
 
 void setInvert(bool invertColors) { tft.invertDisplay(invertColors); }
 
-void setBrightness(uint8_t brightness) { ledcWrite(Pin::TftBacklight, brightness); }
-
-void showSplash(const char* sdLine, Tone sdTone, const char* configLine, const char* buildLine) {
-  if (!gCanvasOk) return;
-  view::drawSplash(gCanvas, sdLine, sdTone, configLine, buildLine);
-  push(true);
+void setBrightness(uint8_t percent) {
+  if (percent > 100) percent = 100;
+  // Roughly even steps to the eye: duty grows with the square of the setting.
+  int duty = percent == 0 ? 0 : (int)lroundf(3 + 252.0f * (percent / 100.0f) * (percent / 100.0f));
+  ledcWrite(Pin::TftBacklight, duty);
 }
 
-void update(const View& v) {
-  uint32_t now = millis();
-  uint32_t dt = now - gLastFrameMs;
-  if (dt < kFrameMs) return;
-  gLastFrameMs = now;
+Canvas8& canvas() { return gCanvas; }
+bool ready() { return gCanvasOk; }
 
-  if (!v.radarConnected || v.targetCm == 0) {
-    gDotCm = 0;
-  } else if (gDotCm <= 0) {
-    gDotCm = v.targetCm;
-  } else {
-    float k = dt / 150.0f;  // glide: the radar reports in small jumps ~10 times a second
-    gDotCm += (v.targetCm - gDotCm) * (k > 1 ? 1 : k);
+bool frameDue(uint32_t nowMs) {
+  if (nowMs - gLastFrameMs < kFrameMs) return false;
+  gLastFrameMs = nowMs;
+  return true;
+}
+
+void present(bool everything) {
+  if (!gCanvasOk) return;
+  tft.startWrite();
+  int runStart = -1;
+  for (int y = 0; y <= Canvas8::H; y++) {
+    bool changed = false;
+    if (y < Canvas8::H) {
+      uint32_t h = hashRow(gCanvas.row(y));
+      changed = everything || h != gRowHash[y];
+      gRowHash[y] = h;
+    }
+    if (changed && runStart < 0) runStart = y;
+    if (!changed && runStart >= 0) {
+      sendRows(runStart, y - runStart);
+      runStart = -1;
+    }
   }
-
-  bool newReport = v.frames != gLastFrames;
-  gLastFrames = v.frames;
-  if (v.radarConnected && v.kind == RadarKind::Tracking) {
-    view::stepTracks(gTracks, v.tracks, newReport, dt);
-  } else {
-    gTracks = view::TrackAnim();
-  }
-
-  if (!gCanvasOk) return;
-  static view::Anim anim;  // static: keeps the trails off the stack
-  anim.nowMs = now;
-  anim.dotCm = gDotCm;
-  anim.tracks = gTracks;
-  view::drawRadar(gCanvas, v, anim);
-  push(false);
-}
-
-void showLearn(const view::Learn& learn, bool now) {
-  uint32_t t = millis();
-  if (!now && t - gLastFrameMs < kFrameMs) return;
-  gLastFrameMs = t;
-  if (!gCanvasOk) return;
-  view::drawLearn(gCanvas, learn);
-  push(false);
-}
-
-void redrawAll(const View& v) {
-  gLastFrameMs = millis() - kFrameMs;
-  update(v);
-  if (gCanvasOk) push(true);
+  tft.endWrite();
 }
 
 }  // namespace screen

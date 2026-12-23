@@ -1,44 +1,129 @@
-# Human detector settings. Edit on your computer, put the card back in, then
-# restart the board (press RST or unplug it). Lines starting with # are ignored.
+# Human Detector settings. Changes made on the screen or in the web app are saved here
+# too. To change something on a computer: edit, save, put the card back and restart the
+# board (RST button, or unplug it). Lines starting with # are ignored.
+
+# ---------------------------------------------------------------- detection
 
 # Show distances in ft or m.
 units = ft
 
-# Someone counts as "here" within this distance. The LD2410B sees about 20 ft (6 m),
-# the RD-03D and LD2450 about 26 ft (8 m) and 20 ft (6 m).
+# Ignore anything farther than this (the radar sees about 26 ft / 8 m).
+range = 26.2 ft
+
+# Ignore anything farther to the side than this many degrees from straight ahead
+# (20-60; the radar sees 60 each way).
+field_of_view = 60
+
+# How sure it must be before someone shows up: fast, normal or strict.
+# fast reacts quickest; strict ignores more stray reflections.
+sensitivity = normal
+
+# How much people's movement is smoothed: low, medium or high.
+smoothing = medium
+
+# Seconds to keep showing someone after the radar loses them (0-10).
+hold_time = 1.5
+
+# Hide echoes: copies of a person that show up right behind them (on / off).
+# Turn it off if two people walking one behind the other show as one.
+ghost_filter = on
+
+# Hide spots that keep showing up in one place but never move around, like a fan
+# or a curtain (on / off), after clutter_seconds.
+clutter_filter = off
+clutter_seconds = 60
+
+# Count reports of things that aren't moving at all (on / off).
+still_targets = on
+
+# Swap left and right, if people show up on the wrong side (on / off).
+mirror = off
+
+# ---------------------------------------------------------------- alerts
+
+# Someone counts as "here" within this distance (unless alert zones are set).
 alert_distance = 20 ft
 
-# Seconds with nobody in range before it shows CLEAR again.
+# Seconds with nobody here before it shows CLEAR again.
 clear_seconds = 3
 
-# Beeps when someone arrives (0 = silent), and their pitch in Hz.
-# Beeps need a small speaker on the 2-pin SPEAK connector.
+# Beeps when someone arrives (0 = silent), their pitch in Hz, and the volume
+# (low, medium or high). Beeps need a small speaker on the SPEAK connector.
 beeps = 2
 beep_hz = 2600
+volume = high
 
-# Screen orientation: 1 = landscape, 3 = upside down.
-rotation = 1
+# The RGB LED on the back: off, alert (red while someone is here), status (green
+# when clear, red when someone is here) or solid (always led_color).
+led = alert
+# For led = solid: red, green, blue, yellow, white, purple or cyan.
+led_color = red
+# 0-100 (%).
+led_brightness = 100
+# LED lit when it should be off? Some boards are wired the other way round: on.
+led_invert = off
 
 # Save arrivals and departures to detector/log.csv on this card (on / off).
 log = on
 
-# RD-03D / LD2450: swap left and right, if people show up on the wrong side
-# (it depends on which way up the radar is mounted).
-mirror = off
+# ---------------------------------------------------------------- display
 
-# RD-03D / LD2450: keep showing people who've stopped moving (on / off). Turn it off
-# if dots stay where nobody is.
-still_targets = on
+# Screen brightness, 5-100 (%).
+brightness = 100
 
-# Brightness of the LED on the back, 0-100 (%). Tap the screen to pick its color.
-led_brightness = 100
-# Is the LED lit when it should be off? Some boards wire it the other way round:
-# then set this to on.
-led_invert = off
+# Dim the screen after this many seconds with nobody here and no touches
+# (0 = never), to dim_brightness (%).
+dim_after = 0
+dim_brightness = 10
 
-# LD2410B radar settings. These are saved inside the radar itself, so they're only
-# sent when you remove the # in front of them.
-# sensor_range: how far the radar looks (1.5 m to 6 m, in 0.75 m steps).
-# sensor_hold_seconds: how long the radar keeps saying "person" after they leave.
-# sensor_range = 20 ft
-# sensor_hold_seconds = 5
+# Radar color: green, blue or amber.
+theme = green
+
+# Trails behind people (on / off).
+trails = on
+
+# Screen orientation: 1 = landscape, 3 = upside down.
+rotation = 1
+
+# Colors look like a photo negative? Some boards need this on.
+invert_colors = off
+
+# ---------------------------------------------------------------- Wi-Fi
+
+# off, hotspot (its own network for your phone) or home (joins wifi_ssid; falls back
+# to the hotspot if it can't connect). The easiest setup: turn on the hotspot in
+# Settings > Wi-Fi on the screen and pick your network from your phone.
+wifi = off
+
+# Your home network. Passwords are never written to this file: to set them here,
+# add wifi_password = ..., hotspot_password = ... or web_password = ... lines; they
+# are removed from the file once they're saved.
+wifi_ssid = ""
+
+# The web app's name on your network: http://humandetector.local
+hostname = humandetector
+
+# For the times in the log (needs home Wi-Fi). pacific, mountain, arizona, central,
+# eastern, alaska, hawaii, atlantic, uk, central-europe, india, japan,
+# australia-east, utc, or a POSIX TZ string.
+timezone = pacific
+
+# ---------------------------------------------------------------- battery
+
+# Show the battery level, measured through a voltage divider into IO35 (on / off).
+# battery_divider = (R1 + R2) / R2: 2 for two equal resistors.
+# battery_offset: volts added to the reading, to match a multimeter.
+battery = off
+battery_divider = 2
+battery_offset = 0
+
+# ---------------------------------------------------------------- zones
+
+# Up to 4 rectangles: off, or ignore/alert then left, near, right and far edges in cm
+# (left of the radar is negative). Easiest to draw on the screen or in the web app.
+#   ignore: anything inside is hidden (a fan, a window, a hallway).
+#   alert: with any alert zone set, only people inside one set off the alert.
+zone1 = off
+zone2 = off
+zone3 = off
+zone4 = off

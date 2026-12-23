@@ -1,0 +1,986 @@
+#include "net.h"
+
+#include <Arduino.h>
+#include <DNSServer.h>
+#include <ESPmDNS.h>
+#include <WebServer.h>
+#include <WiFi.h>
+#include <esp_wifi.h>
+#include <freertos/FreeRTOS.h>
+#include <freertos/queue.h>
+#include <freertos/semphr.h>
+#include <lwip/sockets.h>
+#include <time.h>
+
+#include "firmware_image.h"
+#include "ota.h"
+#include "storage.h"
+#include "web_page.h"
+
+namespace net {
+namespace {
+
+// ------------------------------------------------------------------ shared state
+
+struct Config {
+  WifiMode mode = WifiMode::Off;
+  char ssid[33] = "";
+  char password[64] = "";
+  char hotspotPassword[17] = "";
+  char hostname[25] = "humandetector";
+  char webPassword[33] = "";
+  char timezone[48] = "";
+};
+
+SemaphoreHandle_t gLock = nullptr;  // guards everything below that both tasks touch
+QueueHandle_t gQueue = nullptr;
+Snapshot gSnap;           // from the main loop
+Config gConfig;           // from the main loop
+bool gConfigDirty = false;
+Info gInfo;               // for the main loop
+volatile bool gUpdating = false;
+volatile int gUpdatePercent = 0;
+volatile uint32_t gRestartAtMs = 0;
+
+struct Lock {
+  Lock() { xSemaphoreTake(gLock, portMAX_DELAY); }
+  ~Lock() { xSemaphoreGive(gLock); }
+};
+
+// ------------------------------------------------------------------ network task state
+
+WebServer gServer(80);
+DNSServer gDns;
+Config gActive;          // what the radio is set up for now
+bool gServerStarted = false;
+bool gDnsOn = false;
+bool gMdnsOn = false;
+bool gApOn = false;
+State gState = State::Off;
+uint32_t gStateMs = 0;      // when the state last changed
+uint32_t gApUntilMs = 0;    // keep the hotspot up until then (after joining home Wi-Fi from it)
+uint32_t gLastRetryMs = 0;
+uint32_t gLostMs = 0;
+bool gTimeStarted = false;
+char gApName[33] = "";
+const IPAddress kApIp(192, 168, 4, 1);
+
+constexpr uint32_t kConnectTimeoutMs = 20000;
+constexpr uint32_t kKeepApAfterJoinMs = 120000;
+constexpr uint32_t kRetryMs = 60000;
+constexpr uint32_t kLostToFallbackMs = 60000;
+
+uint32_t gScanMs = 0;      // when the last scan finished
+bool gScanning = false;
+
+// Live view: browsers listening to /events
+struct Listener {
+  bool used = false;
+  NetworkClient client;
+  char pending[400];
+  int pendingLen = 0;
+  uint32_t lastOkMs = 0;
+};
+Listener gListeners[3];
+uint32_t gLastPushMs = 0;
+
+// Firmware upload
+ota::UpdateSink gSink;
+FirmwareStream* gStream = nullptr;
+bool gUploadRejected = false;
+char gUploadMessage[80] = "";
+bool gUploadOk = false;
+
+// ------------------------------------------------------------------ JSON
+
+void jsonEscape(String& o, const char* s) {
+  o += '"';
+  for (; *s; s++) {
+    char c = *s;
+    if (c == '"' || c == '\\') {
+      o += '\\';
+      o += c;
+    } else if ((uint8_t)c < 0x20) {
+      char u[8];
+      snprintf(u, sizeof(u), "\\u%04x", (uint8_t)c);
+      o += u;
+    } else {
+      o += c;
+    }
+  }
+  o += '"';
+}
+
+struct Json {
+  String& o;
+  bool first = true;
+  explicit Json(String& out) : o(out) {}
+  void key(const char* k) {
+    if (!first) o += ',';
+    first = false;
+    jsonEscape(o, k);
+    o += ':';
+  }
+  void str(const char* k, const char* v) {
+    key(k);
+    jsonEscape(o, v);
+  }
+  void num(const char* k, long v) {
+    key(k);
+    o += String(v);
+  }
+  void real(const char* k, float v, int decimals) {
+    key(k);
+    o += String(v, decimals);
+  }
+  void boolean(const char* k, bool v) {
+    key(k);
+    o += v ? "true" : "false";
+  }
+};
+
+const char* stateName(State s) {
+  switch (s) {
+    case State::Hotspot: return "hotspot";
+    case State::Connecting: return "connecting";
+    case State::Connected: return "connected";
+    case State::Failed: return "failed";
+    default: return "off";
+  }
+}
+
+Snapshot* gSnapCopy = nullptr;  // the network task's own copy (too big for its stack)
+const Snapshot& snapshot() {
+  Lock l;
+  *gSnapCopy = gSnap;
+  return *gSnapCopy;
+}
+
+// ------------------------------------------------------------------ Wi-Fi
+
+void setState(State s) {
+  if (s == gState) return;
+  gState = s;
+  gStateMs = millis();
+  Serial.printf("Wi-Fi: %s\n", stateName(s));
+}
+
+void startMdns() {
+  if (gMdnsOn) MDNS.end();
+  gMdnsOn = MDNS.begin(gActive.hostname);
+  if (gMdnsOn) MDNS.addService("http", "tcp", 80);
+}
+
+void startAp() {
+  if (gApOn) return;
+  WiFi.mode(gActive.mode == WifiMode::Home ? WIFI_AP_STA : WIFI_AP);
+  WiFi.softAPConfig(kApIp, kApIp, IPAddress(255, 255, 255, 0));
+  WiFi.softAP(gApName, gActive.hotspotPassword[0] ? gActive.hotspotPassword : nullptr);
+  gDns.setErrorReplyCode(DNSReplyCode::NoError);
+  gDnsOn = gDns.start(53, "*", kApIp);
+  gApOn = true;
+  startMdns();
+  Serial.printf("Hotspot \"%s\" on: http://%s\n", gApName, kApIp.toString().c_str());
+}
+
+void stopAp() {
+  if (!gApOn) return;
+  if (gDnsOn) gDns.stop();
+  gDnsOn = false;
+  WiFi.softAPdisconnect(true);
+  gApOn = false;
+  if (gActive.mode == WifiMode::Home) WiFi.mode(WIFI_STA);
+  Serial.println("Hotspot off");
+}
+
+void startServerOnce();
+
+void applyConfig(const Config& c, bool keepAp) {
+  const Config old = gActive;
+  gActive = c;
+  if (c.timezone[0]) {
+    setenv("TZ", c.timezone, 1);
+    tzset();
+  }
+  bool modeChanged = c.mode != old.mode;
+  bool apChanged = strcmp(c.hotspotPassword, old.hotspotPassword) != 0;
+  bool homeChanged = strcmp(c.ssid, old.ssid) || strcmp(c.password, old.password);
+  bool hostChanged = strcmp(c.hostname, old.hostname) != 0;
+  if (!modeChanged && !apChanged && !homeChanged && !hostChanged) return;  // e.g. only the web password
+
+  switch (c.mode) {
+    case WifiMode::Off:
+      if (!modeChanged) return;
+      if (gMdnsOn) MDNS.end();
+      gMdnsOn = false;
+      stopAp();
+      WiFi.disconnect(true);
+      WiFi.mode(WIFI_OFF);
+      setState(State::Off);
+      return;
+
+    case WifiMode::Hotspot:
+      if (!modeChanged && !apChanged) {
+        if (hostChanged) startMdns();
+        return;  // a home network saved for later: nothing to do now
+      }
+      WiFi.disconnect(false);
+      if (gApOn && apChanged) {  // new password: restart it
+        if (gDnsOn) gDns.stop();
+        gDnsOn = false;
+        WiFi.softAPdisconnect(false);
+        gApOn = false;
+      }
+      WiFi.setHostname(c.hostname);
+      startAp();
+      startServerOnce();
+      setState(State::Hotspot);
+      return;
+
+    case WifiMode::Home:
+      if (!modeChanged && !homeChanged && !hostChanged) {
+        if (apChanged && gApOn) {  // the fallback hotspot's password changed
+          WiFi.softAP(gApName, c.hotspotPassword[0] ? c.hotspotPassword : nullptr);
+        }
+        return;
+      }
+      if (gMdnsOn) MDNS.end();
+      gMdnsOn = false;
+      WiFi.setHostname(c.hostname);
+      if (keepAp && gApOn) {
+        // Joining from the hotspot's web page: keep the hotspot so the phone sees how it went.
+        WiFi.mode(WIFI_AP_STA);
+        gApUntilMs = millis() + kKeepApAfterJoinMs;
+      } else {
+        stopAp();
+        WiFi.mode(WIFI_STA);
+      }
+      WiFi.setAutoReconnect(true);
+      WiFi.disconnect(false);
+      WiFi.begin(c.ssid, c.password[0] ? c.password : nullptr);
+      gLastRetryMs = millis();
+      gLostMs = 0;
+      startServerOnce();
+      setState(State::Connecting);
+      return;
+  }
+}
+
+bool gJoinFromPortal = false;
+
+void tickWifi(uint32_t now) {
+  if (gActive.mode != WifiMode::Home) return;
+  bool linked = WiFi.status() == WL_CONNECTED;
+  switch (gState) {
+    case State::Connecting:
+      if (linked) {
+        setState(State::Connected);
+        Serial.printf("Joined \"%s\": http://%s or http://%s.local\n", gActive.ssid, WiFi.localIP().toString().c_str(),
+                      gActive.hostname);
+        startMdns();
+        if (!gTimeStarted) {
+          configTzTime(gActive.timezone, "pool.ntp.org", "time.google.com", "time.cloudflare.com");
+          gTimeStarted = true;
+        }
+      } else if (now - gStateMs > kConnectTimeoutMs) {
+        Serial.printf("Can't join \"%s\": hotspot \"%s\" on instead\n", gActive.ssid, gApName);
+        startAp();
+        setState(State::Failed);
+      }
+      break;
+    case State::Connected:
+      if (!linked) {
+        if (!gLostMs) gLostMs = now;
+        if (now - gLostMs > kLostToFallbackMs) {
+          startAp();
+          setState(State::Failed);
+        }
+      } else {
+        gLostMs = 0;
+        if (gApOn && (int32_t)(now - gApUntilMs) > 0 && WiFi.softAPgetStationNum() == 0) {
+          stopAp();
+          startMdns();
+        }
+      }
+      break;
+    case State::Failed:
+      if (linked) {
+        gLostMs = 0;
+        gApUntilMs = now + kKeepApAfterJoinMs;  // the phone on the hotspot can see it worked
+        setState(State::Connected);
+        startMdns();
+        if (!gTimeStarted) {
+          configTzTime(gActive.timezone, "pool.ntp.org", "time.google.com", "time.cloudflare.com");
+          gTimeStarted = true;
+        }
+      } else if (now - gLastRetryMs > kRetryMs && WiFi.softAPgetStationNum() == 0) {
+        // Retrying makes the hotspot hop channels, so only while no phone is on it.
+        gLastRetryMs = now;
+        WiFi.disconnect(false);
+        WiFi.begin(gActive.ssid, gActive.password[0] ? gActive.password : nullptr);
+      }
+      break;
+    default:
+      break;
+  }
+}
+
+void updateInfo() {
+  Info i;
+  i.state = gState;
+  snprintf(i.ssid, sizeof(i.ssid), "%s", gActive.ssid);
+  if (gState == State::Connected) {
+    snprintf(i.ip, sizeof(i.ip), "%s", WiFi.localIP().toString().c_str());
+    i.rssi = WiFi.RSSI();
+  }
+  i.hotspotOn = gApOn;
+  snprintf(i.hotspotName, sizeof(i.hotspotName), "%s", gApName);
+  if (gApOn) {
+    snprintf(i.hotspotIp, sizeof(i.hotspotIp), "%s", kApIp.toString().c_str());
+    i.hotspotClients = WiFi.softAPgetStationNum();
+  }
+  snprintf(i.hostname, sizeof(i.hostname), "%s", gActive.hostname);
+  i.timeValid = time(nullptr) > 1700000000;
+  Lock l;
+  gInfo = i;
+}
+
+// ------------------------------------------------------------------ web app
+
+bool authorized() {
+  if (!gActive.webPassword[0]) return true;
+  if (gServer.authenticate("admin", gActive.webPassword)) return true;
+  gServer.requestAuthentication(BASIC_AUTH, "Human Detector", "Password needed (user name: admin)");
+  return false;
+}
+
+void sendJson(int code, const String& body) {
+  gServer.sendHeader("Cache-Control", "no-store");
+  gServer.send(code, "application/json", body);
+}
+
+void post(Command c, const char* key = "", const char* value = "") {
+  Message m;
+  m.command = c;
+  snprintf(m.key, sizeof(m.key), "%s", key);
+  snprintf(m.value, sizeof(m.value), "%s", value);
+  xQueueSend(gQueue, &m, pdMS_TO_TICKS(100));
+}
+
+void handleRoot() {
+  if (!authorized()) return;  // asked here, the browser remembers it for everything the page loads
+  gServer.sendHeader("Content-Encoding", "gzip");
+  gServer.sendHeader("Cache-Control", "no-cache");
+  gServer.send_P(200, "text/html", (const char*)kWebPageGz, kWebPageGzLen);
+}
+
+// Phones check a known address to see if a network has internet; answering with a redirect
+// makes them open the web app as a "sign in to network" page.
+void handleCaptive() {
+  if (!gApOn) {
+    gServer.send(204);
+    return;
+  }
+  gServer.sendHeader("Location", String("http://") + kApIp.toString() + "/", true);
+  gServer.send(302, "text/plain", "");
+}
+
+void handleNotFound() {
+  String host = gServer.hostHeader();
+  bool ours = host == kApIp.toString() || host.startsWith(String(gActive.hostname)) ||
+              (gState == State::Connected && host == WiFi.localIP().toString());
+  if (gApOn && !ours) {
+    handleCaptive();
+    return;
+  }
+  gServer.send(404, "text/plain", "Not found");
+}
+
+void handleStatus() {
+  if (!authorized()) return;
+  const Snapshot& s = snapshot();
+  Info i;
+  {
+    Lock l;
+    i = gInfo;
+  }
+  String o;
+  o.reserve(2048);
+  o += '{';
+  Json j(o);
+  j.str("version", FW_VERSION);
+  j.str("built", kFirmwareTag.built);
+  j.str("board", FW_BOARD);
+  j.num("uptime", s.uptimeMs / 1000);
+  j.num("heap", s.freeHeap / 1024);
+  char t[24];
+  timeText(t, sizeof(t));
+  j.str("time", t);
+
+  j.key("radar");
+  o += '{';
+  {
+    Json r(o);
+    r.boolean("ok", s.radarConnected);
+    r.real("rate", s.radarRate, 1);
+    r.num("frames", s.frames);
+    r.num("bad", s.badFrames);
+    r.num("drops", s.drops);
+  }
+  o += '}';
+
+  j.key("wifi");
+  o += '{';
+  {
+    Json w(o);
+    w.str("mode", s.settings.wifiMode == WifiMode::Home ? "home"
+                  : s.settings.wifiMode == WifiMode::Hotspot ? "hotspot" : "off");
+    w.str("state", stateName(i.state));
+    w.str("ssid", i.ssid);
+    w.str("ip", i.ip);
+    w.num("rssi", i.rssi);
+    w.boolean("hotspot", i.hotspotOn);
+    w.str("hotspotName", i.hotspotName);
+    w.num("clients", i.hotspotClients);
+    w.str("host", i.hostname);
+    w.boolean("passwordSet", s.settings.wifiPassword[0] != 0);
+    w.boolean("webPasswordSet", s.settings.webPassword[0] != 0);
+  }
+  o += '}';
+
+  j.key("battery");
+  o += '{';
+  {
+    Json b(o);
+    b.boolean("on", s.settings.battery);
+    b.boolean("valid", s.batteryValid);
+    b.real("volts", s.batteryVolts, 2);
+    b.num("percent", s.batteryPercent);
+  }
+  o += '}';
+
+  j.key("sd");
+  o += '{';
+  {
+    Json d(o);
+    d.boolean("card", s.sdCard);
+    d.boolean("logging", s.sdCard && s.settings.logToSd);
+    d.str("update", s.sdUpdateVersion);
+  }
+  o += '}';
+
+  j.num("visits", s.visits);
+  j.boolean("present", s.present);
+  j.key("history");
+  o += '[';
+  for (int k = 0; k < s.history.count(); k++) {
+    const Visit& v = s.history.at(k);
+    if (k) o += ',';
+    o += '{';
+    Json h(o);
+    h.str("time", v.time);
+    h.num("ago", s.uptimeMs / 1000 > v.startS ? s.uptimeMs / 1000 - v.startS : 0);
+    h.num("duration", v.durationS);
+    h.num("closest", v.closestCm);
+    h.num("people", v.mostPeople);
+    h.boolean("ongoing", v.ongoing);
+    o += '}';
+  }
+  o += ']';
+  o += '}';
+  sendJson(200, o);
+}
+
+void handleSettingsGet() {
+  if (!authorized()) return;
+  const Snapshot& s = snapshot();
+  String o;
+  o.reserve(1600);
+  o += '{';
+  Json j(o);
+  for (int i = 0; i < settingKeyCount(); i++) {
+    const char* key = settingKey(i);
+    if (settingIsSecret(key)) continue;
+    char value[96];
+    formatSetting(key, s.settings, value, sizeof(value));
+    // Strings come back as typed, not quoted the config.txt way.
+    if (!strcmp(key, "wifi_ssid")) {
+      snprintf(value, sizeof(value), "%s", s.settings.wifiSsid);
+    } else if (!strcmp(key, "timezone")) {
+      const char* name = timezoneName(s.settings.timezone);
+      snprintf(value, sizeof(value), "%s", name ? name : s.settings.timezone);
+    }
+    j.str(key, value);
+  }
+  j.boolean("wifi_password_set", s.settings.wifiPassword[0] != 0);
+  j.boolean("web_password_set", s.settings.webPassword[0] != 0);
+  j.key("timezones");
+  o += '[';
+  for (int i = 0; i < timezoneCount(); i++) {
+    if (i) o += ',';
+    jsonEscape(o, timezoneNameAt(i));
+  }
+  o += ']';
+  o += '}';
+  sendJson(200, o);
+}
+
+void handleSettingsPost() {
+  if (!authorized()) return;
+  Settings check = snapshot().settings;
+  String o = "{";
+  Json j(o);
+  String errors = "{";
+  Json e(errors);
+  int applied = 0, failed = 0;
+  for (int i = 0; i < gServer.args(); i++) {
+    String key = gServer.argName(i), value = gServer.arg(i);
+    if (key == "plain") continue;
+    char why[80] = "";
+    if (key.length() >= sizeof(Message::key) || value.length() >= sizeof(Message::value)) {
+      e.str(key.c_str(), "too long");
+      failed++;
+      continue;
+    }
+    if (applySetting(key.c_str(), value.c_str(), check, why, sizeof(why)) != ConfigLine::Applied) {
+      e.str(key.c_str(), why);
+      failed++;
+      continue;
+    }
+    post(Command::Set, key.c_str(), value.c_str());
+    applied++;
+  }
+  errors += '}';
+  j.boolean("ok", failed == 0);
+  j.num("saved", applied);
+  j.key("errors");
+  o += errors;
+  o += '}';
+  sendJson(failed ? 400 : 200, o);
+}
+
+void handleConfigTxt() {
+  if (!authorized()) return;
+  const Snapshot& s = snapshot();
+  static char text[6144];
+  formatSettings(s.settings, kFormatComments, text, sizeof(text));
+  gServer.sendHeader("Content-Disposition", "attachment; filename=config.txt");
+  gServer.send(200, "text/plain", text);
+}
+
+void handleLog() {
+  if (!authorized()) return;
+  uint32_t size = 0;
+  if (!storage::logSize(size)) {
+    gServer.send(404, "text/plain", "No log on the SD card yet");
+    return;
+  }
+  gServer.sendHeader("Content-Disposition", "attachment; filename=log.csv");
+  gServer.setContentLength(size);
+  gServer.send(200, "text/csv", "");
+  static uint8_t buf[1024];
+  for (uint32_t off = 0; off < size;) {
+    int n = storage::readLog(off, buf, size - off < sizeof(buf) ? size - off : sizeof(buf));
+    if (n <= 0) break;
+    gServer.sendContent((const char*)buf, n);
+    off += n;
+  }
+}
+
+void handleScan() {
+  if (!authorized()) return;
+  int16_t n = WiFi.scanComplete();
+  bool fresh = gScanMs && millis() - gScanMs < 30000;
+  if (n == WIFI_SCAN_RUNNING) {
+    sendJson(200, "{\"scanning\":true}");
+    return;
+  }
+  if (n >= 0 && fresh && !gServer.hasArg("refresh")) {
+    String o = "{\"scanning\":false,\"networks\":[";
+    // Strongest first, each name once.
+    int order[40];
+    int count = 0;
+    for (int i = 0; i < n && count < 40; i++) order[count++] = i;
+    for (int a = 1; a < count; a++) {
+      int v = order[a], b = a - 1;
+      while (b >= 0 && WiFi.RSSI(order[b]) < WiFi.RSSI(v)) {
+        order[b + 1] = order[b];
+        b--;
+      }
+      order[b + 1] = v;
+    }
+    int shown = 0;
+    for (int a = 0; a < count && shown < 20; a++) {
+      String ssid = WiFi.SSID(order[a]);
+      if (!ssid.length()) continue;
+      bool dup = false;
+      for (int b = 0; b < a; b++) dup |= WiFi.SSID(order[b]) == ssid;
+      if (dup) continue;
+      if (shown++) o += ',';
+      o += "{\"ssid\":";
+      jsonEscape(o, ssid.c_str());
+      o += ",\"rssi\":" + String(WiFi.RSSI(order[a]));
+      o += ",\"open\":" + String(WiFi.encryptionType(order[a]) == WIFI_AUTH_OPEN ? "true" : "false");
+      o += '}';
+    }
+    o += "]}";
+    sendJson(200, o);
+    return;
+  }
+  WiFi.scanDelete();
+  if (WiFi.getMode() == WIFI_AP) WiFi.mode(WIFI_AP_STA);  // scanning needs the station side
+  WiFi.scanNetworks(true);
+  gScanning = true;
+  sendJson(200, "{\"scanning\":true}");
+}
+
+void handleWifiGet() {
+  if (!authorized()) return;
+  Info i;
+  {
+    Lock l;
+    i = gInfo;
+  }
+  String o = "{";
+  Json j(o);
+  j.str("state", stateName(i.state));
+  j.str("ssid", i.ssid);
+  j.str("ip", i.ip);
+  j.str("host", i.hostname);
+  j.boolean("hotspot", i.hotspotOn);
+  o += '}';
+  sendJson(200, o);
+}
+
+void handleWifiPost() {
+  if (!authorized()) return;
+  String ssid = gServer.arg("ssid"), password = gServer.arg("password");
+  Settings check = snapshot().settings;
+  char why[80] = "";
+  if (!ssid.length()) {
+    sendJson(400, "{\"ok\":false,\"error\":\"Pick a network\"}");
+    return;
+  }
+  if (applySetting("wifi_ssid", ssid.c_str(), check, why, sizeof(why)) != ConfigLine::Applied ||
+      applySetting("wifi_password", password.c_str(), check, why, sizeof(why)) != ConfigLine::Applied) {
+    String o = "{\"ok\":false,\"error\":";
+    jsonEscape(o, why);
+    o += '}';
+    sendJson(400, o);
+    return;
+  }
+  gJoinFromPortal = gApOn;
+  post(Command::Set, "wifi_ssid", ssid.c_str());
+  post(Command::Set, "wifi_password", password.c_str());
+  post(Command::Set, "wifi", "home");
+  sendJson(200, "{\"ok\":true}");
+}
+
+void handleAction() {
+  if (!authorized()) return;
+  String what = gServer.arg("do");
+  if (what == "restart") {
+    post(Command::Restart);
+  } else if (what == "factory_reset") {
+    post(Command::FactoryReset);
+  } else if (what == "clear_history") {
+    post(Command::ClearHistory);
+  } else if (what == "test_beep") {
+    post(Command::TestBeep);
+  } else if (what == "new_hotspot_password") {
+    post(Command::NewHotspotPassword);
+  } else {
+    sendJson(400, "{\"ok\":false,\"error\":\"unknown action\"}");
+    return;
+  }
+  sendJson(200, "{\"ok\":true}");
+}
+
+void handleUpload() {
+  HTTPUpload& up = gServer.upload();
+  switch (up.status) {
+    case UPLOAD_FILE_START: {
+      gUploadOk = false;
+      gUploadMessage[0] = '\0';
+      gUploadRejected = !!gActive.webPassword[0] && !gServer.authenticate("admin", gActive.webPassword);
+      if (gUploadRejected) return;
+      delete gStream;
+      gStream = new FirmwareStream(gSink);
+      gUpdatePercent = 0;
+      Serial.printf("Firmware upload: %s\n", up.filename.c_str());
+      break;
+    }
+    case UPLOAD_FILE_WRITE:
+      if (gUploadRejected || !gStream || gStream->failed()) return;
+      gStream->write(up.buf, up.currentSize);
+      gUpdating = gStream->started();  // the screen shows it once the file has passed the checks
+      if (gServer.clientContentLength() > 0) {
+        gUpdatePercent = (int)(gStream->received() * 100ULL / gServer.clientContentLength());
+      }
+      break;
+    case UPLOAD_FILE_END:
+      if (gUploadRejected || !gStream) return;
+      gUploadOk = gStream->finish();
+      snprintf(gUploadMessage, sizeof(gUploadMessage), "%s", gUploadOk ? gStream->info().version : gStream->message());
+      gUpdating = false;
+      Serial.printf("Firmware upload: %s\n", gUploadOk ? "installed" : gStream->message());
+      break;
+    case UPLOAD_FILE_ABORTED:
+      if (gStream) gStream->abort();
+      gUpdating = false;
+      snprintf(gUploadMessage, sizeof(gUploadMessage), "The upload was cut off");
+      break;
+  }
+}
+
+void handleUploadDone() {
+  if (gUploadRejected) {
+    gServer.requestAuthentication(BASIC_AUTH, "Human Detector", "Password needed (user name: admin)");
+    return;
+  }
+  gUpdating = false;
+  String o = "{";
+  Json j(o);
+  j.boolean("ok", gUploadOk);
+  if (gUploadOk) {
+    j.str("version", gUploadMessage);
+  } else {
+    j.str("error", gUploadMessage[0] ? gUploadMessage : "No file received");
+  }
+  o += '}';
+  sendJson(gUploadOk ? 200 : 400, o);
+  delete gStream;
+  gStream = nullptr;
+  if (gUploadOk) gRestartAtMs = millis() + 1500;  // after the reply has gone out
+}
+
+void handleEvents() {
+  if (!authorized()) return;
+  Listener* slot = &gListeners[0];
+  for (Listener& l : gListeners) {
+    if (!l.used) {
+      slot = &l;
+      break;
+    }
+    if (l.lastOkMs < slot->lastOkMs) slot = &l;  // all busy: replace the quietest
+  }
+  slot->client = gServer.client();
+  slot->used = true;
+  slot->pendingLen = 0;
+  slot->lastOkMs = millis();
+  slot->client.setNoDelay(true);
+  slot->client.print(
+      "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nCache-Control: no-cache\r\n"
+      "Connection: keep-alive\r\n\r\nretry: 2000\n\n");
+  // The web server lets go of its copy of the connection; ours keeps it open.
+}
+
+// Sends without ever blocking: what doesn't fit now waits in `pending`.
+bool sendTo(Listener& l, const char* data, int len, uint32_t now) {
+  int fd = l.client.fd();
+  if (fd < 0) return false;
+  int n = ::send(fd, data, len, MSG_DONTWAIT);
+  if (n < 0) {
+    if (errno != EAGAIN && errno != EWOULDBLOCK) return false;
+    n = 0;
+  }
+  if (n < len) {
+    if (l.pendingLen + (len - n) > (int)sizeof(l.pending)) return false;
+    memcpy(l.pending + l.pendingLen, data + n, len - n);
+    l.pendingLen += len - n;
+  } else {
+    l.lastOkMs = now;
+  }
+  return true;
+}
+
+void pushLive(uint32_t now) {
+  bool any = false;
+  for (Listener& l : gListeners) any |= l.used;
+  if (!any || now - gLastPushMs < 100) return;
+  gLastPushMs = now;
+  const Snapshot& s = snapshot();
+  String o;
+  o.reserve(512);
+  o += "data: {\"t\":" + String(s.uptimeMs) + ",\"c\":" + (s.radarConnected ? "1" : "0");
+  o += ",\"p\":[";
+  for (int i = 0; i < s.peopleCount; i++) {
+    const Person& p = s.people[i];
+    bool counts = s.settings.hasAlertZones() ? p.alertZone >= 0 : p.distanceCm() <= s.settings.alertCm;
+    if (i) o += ',';
+    o += "[" + String(p.id) + "," + String((int)p.xMm) + "," + String((int)p.yMm) + "," + (p.coasting ? "1" : "0") +
+         "," + (counts ? "1" : "0") + "]";
+  }
+  o += "],\"r\":[";
+  for (int i = 0; i < s.rawCount; i++) {
+    if (i) o += ',';
+    o += "[" + String(s.raw[i].d.xMm) + "," + String(s.raw[i].d.yMm) + "," + String((int)s.raw[i].fate) + "]";
+  }
+  o += "],\"k\":[";
+  for (int i = 0; i < s.clutterCount; i++) {
+    if (i) o += ',';
+    o += "[" + String((int)s.clutterX[i]) + "," + String((int)s.clutterY[i]) + "]";
+  }
+  o += "],\"pr\":" + String(s.present ? 1 : 0) + ",\"n\":" + String(s.nearestCm) + ",\"v\":" + String(s.visits) +
+       ",\"vs\":" + String(s.visitSeconds);
+  if (s.batteryValid) o += ",\"b\":" + String(s.batteryPercent);
+  o += "}\n\n";
+  for (Listener& l : gListeners) {
+    if (!l.used) continue;
+    bool ok = l.client.connected();
+    if (ok && l.pendingLen) {  // finish what's waiting first; skip this frame if it can't
+      Listener copy = l;
+      l.pendingLen = 0;
+      ok = sendTo(l, copy.pending, copy.pendingLen, now);
+      if (ok && l.pendingLen) ok = now - l.lastOkMs < 5000;
+    } else if (ok) {
+      ok = sendTo(l, o.c_str(), o.length(), now);
+    }
+    if (!ok) {
+      l.client.stop();
+      l.used = false;
+      l.client = NetworkClient();
+    }
+  }
+}
+
+void startServerOnce() {
+  if (gServerStarted) return;
+  static const char* kHeaders[] = {"Authorization"};
+  gServer.collectHeaders(kHeaders, 1);
+  gServer.on("/", HTTP_GET, handleRoot);
+  gServer.on("/api/status", HTTP_GET, handleStatus);
+  gServer.on("/api/settings", HTTP_GET, handleSettingsGet);
+  gServer.on("/api/settings", HTTP_POST, handleSettingsPost);
+  gServer.on("/api/config.txt", HTTP_GET, handleConfigTxt);
+  gServer.on("/api/log.csv", HTTP_GET, handleLog);
+  gServer.on("/api/scan", HTTP_GET, handleScan);
+  gServer.on("/api/wifi", HTTP_GET, handleWifiGet);
+  gServer.on("/api/wifi", HTTP_POST, handleWifiPost);
+  gServer.on("/api/action", HTTP_POST, handleAction);
+  gServer.on("/api/update", HTTP_POST, handleUploadDone, handleUpload);
+  gServer.on("/events", HTTP_GET, handleEvents);
+  for (const char* path : {"/generate_204", "/gen_204", "/hotspot-detect.html", "/library/test/success.html",
+                           "/connecttest.txt", "/ncsi.txt", "/redirect", "/canonical.html", "/success.txt"}) {
+    gServer.on(path, HTTP_GET, handleCaptive);
+  }
+  gServer.onNotFound(handleNotFound);
+  gServer.begin();
+  gServerStarted = true;
+}
+
+void task(void*) {
+  for (;;) {
+    uint32_t now = millis();
+    Config next;
+    bool dirty = false;
+    bool portal = false;
+    {
+      Lock l;
+      if (gConfigDirty) {
+        next = gConfig;
+        gConfigDirty = false;
+        dirty = true;
+        portal = gJoinFromPortal;
+        if (next.mode == WifiMode::Home) gJoinFromPortal = false;  // used once it takes effect
+      }
+    }
+    if (dirty) applyConfig(next, portal);
+    tickWifi(now);
+    if (gScanning && WiFi.scanComplete() >= 0) {
+      gScanning = false;
+      gScanMs = millis();
+    }
+    static uint32_t lastInfoMs = 0;
+    if (dirty || now - lastInfoMs >= 250) {
+      lastInfoMs = now;
+      updateInfo();
+    }
+    if (gActive.mode != WifiMode::Off) {
+      if (gDnsOn) gDns.processNextRequest();
+      gServer.handleClient();
+      pushLive(now);
+      vTaskDelay(pdMS_TO_TICKS(2));
+    } else {
+      vTaskDelay(pdMS_TO_TICKS(50));
+    }
+  }
+}
+
+Config configFrom(const Settings& s) {
+  Config c;
+  c.mode = s.wifiMode;
+  snprintf(c.ssid, sizeof(c.ssid), "%s", s.wifiSsid);
+  snprintf(c.password, sizeof(c.password), "%s", s.wifiPassword);
+  snprintf(c.hotspotPassword, sizeof(c.hotspotPassword), "%s", s.hotspotPassword);
+  snprintf(c.hostname, sizeof(c.hostname), "%s", s.hostname);
+  snprintf(c.webPassword, sizeof(c.webPassword), "%s", s.webPassword);
+  snprintf(c.timezone, sizeof(c.timezone), "%s", s.timezone);
+  return c;
+}
+
+}  // namespace
+
+void begin(const Settings& settings) {
+  gLock = xSemaphoreCreateMutex();
+  gQueue = xQueueCreate(32, sizeof(Message));
+  gSnapCopy = new Snapshot();
+  uint64_t mac = ESP.getEfuseMac();
+  snprintf(gApName, sizeof(gApName), "HumanDetector-%02X%02X", (unsigned)((mac >> 32) & 0xFF),
+           (unsigned)((mac >> 40) & 0xFF));
+  WiFi.persistent(false);  // settings live in our own storage, not the Wi-Fi driver's
+  gActive.mode = WifiMode::Off;
+  configure(settings);
+  setenv("TZ", settings.timezone, 1);
+  tzset();
+  xTaskCreatePinnedToCore(task, "net", 8192, nullptr, 1, nullptr, 0);
+}
+
+void configure(const Settings& settings) {
+  Lock l;
+  gConfig = configFrom(settings);
+  gConfigDirty = true;
+}
+
+void publish(const Snapshot& s) {
+  Lock l;
+  gSnap = s;
+}
+
+bool receive(Message& m) { return gQueue && xQueueReceive(gQueue, &m, 0) == pdTRUE; }
+
+Info info() {
+  Lock l;
+  return gInfo;
+}
+
+bool updating(int& percent) {
+  percent = gUpdatePercent;
+  return gUpdating;
+}
+
+bool restartDue() { return gRestartAtMs && (int32_t)(millis() - gRestartAtMs) >= 0; }
+
+void timeText(char* out, size_t len) {
+  time_t now = time(nullptr);
+  if (now < 1700000000) {
+    if (len) out[0] = '\0';
+    return;
+  }
+  struct tm t;
+  localtime_r(&now, &t);
+  strftime(out, len, "%Y-%m-%d %H:%M:%S", &t);
+}
+
+void clockText(char* out, size_t len) {
+  time_t now = time(nullptr);
+  if (now < 1700000000) {
+    if (len) out[0] = '\0';
+    return;
+  }
+  struct tm t;
+  localtime_r(&now, &t);
+  strftime(out, len, "%H:%M", &t);
+}
+
+}  // namespace net

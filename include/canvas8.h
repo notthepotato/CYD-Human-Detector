@@ -12,6 +12,11 @@ class Canvas8 {
  public:
   static constexpr int W = 320, H = 240;
 
+  Canvas8() = default;
+  Canvas8(const Canvas8&) = delete;
+  Canvas8& operator=(const Canvas8&) = delete;
+  ~Canvas8();
+
   // Allocates the image (75 KB) in six 12.5 KB blocks, so it never needs one huge free block.
   bool begin();
   bool ready() const { return bands_[0] != nullptr; }
@@ -32,6 +37,13 @@ class Canvas8 {
   void fillCircle(int cx, int cy, int r, uint8_t color);
   // A ring between radius `inner` and `outer` (pixel centers), centered on a pixel.
   void ring(int cx, int cy, float inner, float outer, uint8_t color);
+  // A rectangle with corners rounded off by `r` pixels.
+  void fillRoundRect(int x, int y, int w, int h, int r, uint8_t color);
+  void roundRect(int x, int y, int w, int h, int r, uint8_t color);
+
+  // A polygon (any shape, even-odd rule). `pattern` 0 = solid, 1 = diagonal hatching.
+  enum Pattern : uint8_t { Solid, Hatch };
+  void fillPolygon(const int16_t* xs, const int16_t* ys, int n, uint8_t color, Pattern pattern = Solid);
 
   // Text in an Adafruit GFX font. `baseline` is the y of the text's baseline.
   void text(const char* s, int x, int baseline, const GFXfont* font, uint8_t color);

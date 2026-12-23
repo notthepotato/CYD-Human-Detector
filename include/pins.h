@@ -1,8 +1,10 @@
-// ESP32-2432S028R "Cheap Yellow Display" pins, plus where the LD2410B radar plugs in.
+// ESP32-2432S028R "Cheap Yellow Display" pins, plus where the radar and the optional battery
+// divider plug in.
 #pragma once
 
 namespace Pin {
-// Radar (LD2410B) on the CN1 connector: radar TX -> IO27, radar RX <- IO22. Power from P1 (VIN = 5 V).
+// Radar (RD-03D / LD2450) on the CN1 connector: radar TX -> IO27, radar RX <- IO22.
+// Power from P1 (VIN = 5 V).
 constexpr int RadarRx = 27;  // ESP32 receives here (radar TX)
 constexpr int RadarTx = 22;  // ESP32 sends here (radar RX)
 
@@ -16,4 +18,6 @@ constexpr int SdSck = 18, SdMiso = 19, SdMosi = 23, SdCs = 5;
 constexpr int LedRed = 4, LedGreen = 16, LedBlue = 17;
 constexpr int Speaker = 26;
 constexpr int BootButton = 0;
+// Optional battery gauge: a voltage divider into IO35 on the P3 connector (input only, ADC1).
+constexpr int BatteryAdc = 35;
 }  // namespace Pin
