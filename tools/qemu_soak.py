@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
 """Runs the firmware in Espressif's QEMU for a long time under a worst case, and watches its memory.
 
-    python3 tools/qemu_soak.py path/to/qemu-system-xtensa .pio/build/cyd/firmware.factory.bin [minutes]
+    python3 tools/qemu_soak.py path/to/qemu-system-xtensa .pio/build/cyd/firmware.factory.bin [minutes] [log file]
 
 Three people wander, flicker and swap places while the radar link drops bytes, sends junk and
 loses power now and then, and settings keep changing. Asks for "status" every 20 seconds. Fails if
-it crashes or restarts, if free memory keeps shrinking, or if the main loop ever stalls.
+it crashes or restarts, if free memory keeps shrinking, or if the main loop ever stalls. Leave the PC
+alone meanwhile: the emulator keeps real time, so a starved one trips the watchdogs all by itself.
 """
 import math
 import os
@@ -40,6 +41,7 @@ def connect(port):
 def main():
     qemu, firmware = sys.argv[1], sys.argv[2]
     minutes = float(sys.argv[3]) if len(sys.argv) > 3 else 10
+    keep = open(sys.argv[4], "w", buffering=1) if len(sys.argv) > 4 else None
     with open(firmware, "rb") as f:
         data = f.read()
     image = os.path.join(tempfile.mkdtemp(prefix="cyd-soak-"), "flash.bin")
@@ -86,7 +88,10 @@ def main():
                 if t > next_setting:
                     next_setting += 7
                     usb.send(rng.choice(SETTINGS).encode() + b"\n")
-                log += usb.recv(65536).decode(errors="replace")
+                new = usb.recv(65536).decode(errors="replace")
+                log += new
+                if keep:
+                    keep.write(new)
             except OSError:
                 pass
             time.sleep(0.09)
@@ -114,7 +119,8 @@ def main():
         if max(s[7] for s in seen[1:]) > 1500:
             problems.append("the main loop stalled for %d ms" % max(s[7] for s in seen[1:]))
     if problems:
-        print(log[-3000:])
+        crash = min((log.find(w) for w in ("Guru Meditation", "abort()", "assert failed", "Task watchdog") if w in log), default=-1)
+        print(log[max(0, crash - 2000):crash + 2500] if crash >= 0 else log[-3000:])
         sys.exit("Soak test FAILED:\n  " + "\n  ".join(problems))
     print("Soak test passed (%g minutes, %d arrivals)" % (minutes, log.count(",arrived,")))
 
