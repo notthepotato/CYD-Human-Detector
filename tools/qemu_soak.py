@@ -25,7 +25,7 @@ STATUS = re.compile(r"running (\d+) s, free memory (\d+) \(lowest (\d+), biggest
                     r"lost (\d+) times.*?Slowest turn (\d+) ms", re.S)
 SETTINGS = ["filter = off", "filter = max", "filter = medium", "theme = blue", "theme = green", "zone1 = ignore, 0, 100, 150, 250",
             "zone1 = off", "units = m", "units = ft", "trails = off", "trails = on", "clutter_filter = on", "smoothing = high",
-            "rotation = 180", "rotation = 0", "brightness = 30", "field_of_view = 40", "field_of_view = 60", "nonsense = 5"]
+            "rotation = 3", "rotation = 1", "brightness = 30", "field_of_view = 40", "field_of_view = 60", "nonsense = 5"]
 
 
 def connect(port):

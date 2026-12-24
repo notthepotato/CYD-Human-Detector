@@ -1044,7 +1044,7 @@ static void testFieldCalibration() {
     CHECK(stuck.count() == 0);
   }
   CHECK(FieldMap::cellAt(0, -100) == -1 && FieldMap::cellAt(0, 9000) == -1);
-  {  // The longest possible config.txt and flash copy fit the board's 6144 and 4000 byte limits.
+  {  // The longest possible config.txt and flash copy fit the board's limits (4000 bytes in flash).
     Settings big;
     memset(big.wifiSsid, 'S', 32), memset(big.wifiPassword, 'P', 63), memset(big.hotspotPassword, 'H', 16);
     memset(big.webPassword, 'W', 32), memset(big.hostname, 'h', 24), memset(big.timezone, 'T', 47);
@@ -1052,7 +1052,7 @@ static void testFieldCalibration() {
     big.fieldMap.set(5);
     for (Zone& z : big.zones) z = {ZoneType::Ignore, -800, 100, -100, 800};
     static char text[8192];
-    CHECK(formatSettings(big, kFormatComments, text, sizeof(text)) < 6100);
+    CHECK(formatSettings(big, kFormatComments, text, sizeof(text)) < kConfigTextMax - 500);
     CHECK(formatSettings(big, kFormatSecrets, text, sizeof(text)) < 3900);
   }
   Settings m;
@@ -1124,6 +1124,22 @@ static void testMqtt() {
   static char text[8192];
   formatSettings(s, kFormatComments, text, sizeof(text));
   CHECK(!strstr(text, "a#") && strstr(text, "mqtt_host = homeassistant.local\n"));
+}
+
+static void testQuietHours() {
+  Settings s;
+  CHECK(!s.quietAt(23 * 60));  // off
+  CHECK(line("quiet_hours = on", s) == ConfigLine::Applied);
+  CHECK(s.quietAt(22 * 60) && s.quietAt(0) && s.quietAt(6 * 60 + 59) && !s.quietAt(7 * 60) && !s.quietAt(21 * 60 + 59));
+  CHECK(!s.quietAt(-1));  // the time isn't known
+  CHECK(line("quiet_from = 9:30", s) == ConfigLine::Applied && line("quiet_to = 17:00", s) == ConfigLine::Applied);
+  CHECK(s.quietAt(9 * 60 + 30) && !s.quietAt(17 * 60) && !s.quietAt(0));
+  CHECK(line("quiet_to = 09:30", s) == ConfigLine::Applied && !s.quietAt(9 * 60 + 30) && !s.quietAt(0));
+  for (const char* bad : {"quiet_to = 24:00", "quiet_to = 7", "quiet_to = 7:5", "quiet_to = :30", "quiet_to = 7:60", "quiet_to = -1:00", "quiet_to = 107:00"}) {
+    CHECK(line(bad, s) == ConfigLine::Error);
+  }
+  char v[16];
+  CHECK(s.quietTo == 570 && formatSetting("quiet_to", s, v, sizeof(v)) && !strcmp(v, "09:30"));
 }
 
 static void testFilterLevels() {
@@ -1275,6 +1291,7 @@ static void testJunk() {
 int main() {
   testJunk();
   testMqtt();
+  testQuietHours();
   testFilterLevels();
   testFieldCalibration();
   testDistance();

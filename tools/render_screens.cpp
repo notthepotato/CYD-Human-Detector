@@ -257,6 +257,15 @@ int main(int argc, char** argv) {
     s.settings.distanceOffsetCm = 0;
     s.ui.openPage(ui::Ui::Page::Alerts);
     s.shot("settings-alerts");
+    s.settings.quietHours = true;
+    s.ui.openPage(ui::Ui::Page::Alerts);
+    s.draw();
+    for (int pull = 0; pull < 3; pull++) {  // scroll to the end
+      for (int y = 200; y >= 50; y -= 15) s.ui.touch(true, 100, y, 0, 0, s.nowMs += 25), s.draw();
+      s.ui.touch(false, 100, 50, 0, 0, s.nowMs += 25), s.draw();
+    }
+    s.shot("settings-quiet");
+    s.settings.quietHours = false;
     s.ui.openPage(ui::Ui::Page::Display);
     s.shot("settings-display");
 

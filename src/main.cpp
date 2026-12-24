@@ -45,7 +45,7 @@ bool gSettingsDirty = false;
 bool gSavePending = false;
 uint32_t gSaveDueMs = 0;
 Preferences gPrefs;
-char gText[6144];  // config text: formatting, reading config.txt (main loop only)
+char gText[kConfigTextMax];  // config text: formatting, reading config.txt (main loop only)
 
 ui::Ui gUi;
 PersonTracker gTracker;
@@ -308,7 +308,7 @@ void handleRadar(uint32_t now) {
   char when[24];
   net::timeText(when, sizeof(when));
   if (event == E::Arrived) {
-    outputs::beep(gSettings, gSettings.beepCount);
+    if (!gSettings.quietAt(net::minuteOfDay())) outputs::beep(gSettings, gSettings.beepCount);
     gLastActivityMs = now;
     char shortWhen[20];
     snprintf(shortWhen, sizeof(shortWhen), "%.16s", when);  // without the seconds
@@ -520,6 +520,16 @@ void handleNetMessages(uint32_t now) {
 // ------------------------------------------------------------------ outputs
 
 void updateLed(uint32_t now) {
+  static uint32_t checkedMs = 0;
+  static bool quiet = false;
+  if (now - checkedMs >= 1000) {
+    checkedMs = now;
+    quiet = gSettings.quietAt(net::minuteOfDay());
+  }
+  if (quiet) {
+    outputs::ledOff();
+    return;
+  }
   outputs::LedState state = !radar::connected(now)  ? outputs::LedState::NoRadar
                             : gPresence.present() ? outputs::LedState::Person
                                                   : outputs::LedState::Clear;

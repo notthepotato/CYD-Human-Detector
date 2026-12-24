@@ -9,6 +9,7 @@ or the Wi-Fi comes back. Also a wrong password, and something that isn't a broke
 """
 import json
 import os
+import shutil
 import socket
 import subprocess
 import sys
@@ -34,16 +35,22 @@ class Broker:
         with open(conf, "w") as f:
             f.write("listener %d 127.0.0.1\nallow_anonymous false\npassword_file %s\n" % (PORT, passwords))
         self.conf = conf
+        # A copy: some systems (AppArmor) only let the installed one read /etc/mosquitto.
+        self.program = shutil.copy(shutil.which("mosquitto") or "/usr/sbin/mosquitto", self.dir)
         self.start()
 
     def start(self):
-        self.p = subprocess.Popen(["mosquitto", "-c", self.conf], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        self.p = subprocess.Popen([self.program, "-c", self.conf], stdout=subprocess.DEVNULL,
+                                  stderr=open(os.path.join(self.dir, "log"), "w"))
         self.topics, self.seen = {}, []
         for _ in range(50):
             with socket.socket() as s:
                 if s.connect_ex(("127.0.0.1", PORT)) == 0:
                     break
             time.sleep(0.1)
+        else:
+            with open(os.path.join(self.dir, "log")) as f:
+                sys.exit("mosquitto didn't start:\n" + f.read())
         self.sub = subprocess.Popen(["mosquitto_sub", "-p", str(PORT), *LOGIN, "-t", "#", "-F", "%t %p"],
                                     stdout=subprocess.PIPE, text=True)
         threading.Thread(target=self.listen, args=(self.sub,), daemon=True).start()

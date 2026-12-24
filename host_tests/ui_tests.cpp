@@ -154,6 +154,26 @@ static void testNavigation() {
   CHECK(r.ui.page() == ui::Ui::Page::Menu);
 }
 
+static void testQuietHours() {
+  Rig r;
+  r.ui.openPage(ui::Ui::Page::Alerts);
+  r.draw();
+  r.drag(100, 200, 60);
+  r.drag(100, 200, 60);  // up 280 px: "Quiet hours" (row 10) is at 32 + 400 - 280 + 20 = 172
+  r.press(150, 172);
+  CHECK(r.s.quietHours && r.got(ui::Action::SettingsChanged));
+  r.press(296, 212);  // "Quiet from", which has just appeared under it
+  CHECK(r.s.quietFrom == 22 * 60 + 15);
+  r.press(186, 212);
+  r.press(186, 212);
+  CHECK(r.s.quietFrom == 21 * 60 + 45);
+  r.s.quietFrom = 0;
+  r.press(186, 212);  // back past midnight
+  CHECK(r.s.quietFrom == 23 * 60 + 45);
+  r.press(296, 212);
+  CHECK(r.s.quietFrom == 0);
+}
+
 static void testDialogs() {
   Rig r;
   r.ui.openPage(ui::Ui::Page::System);
@@ -392,6 +412,7 @@ int main() {
   testFieldCalPage();
   testDistanceCheck();
   testNavigation();
+  testQuietHours();
   testDialogs();
   testPersonPopup();
   testZoneEditor();

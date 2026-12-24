@@ -76,6 +76,19 @@ bool parseDistanceCm(const char* text, long minCm, long maxCm, long& cm) {
   return true;
 }
 
+// "22:00" -> minutes after midnight
+bool parseTime(const char* text, uint16_t& minutes) {
+  const char* colon = strchr(text, ':');
+  if (!colon || colon == text || colon - text > 2 || strlen(colon) != 3) return false;
+  for (const char* p = text; *p; p++) {
+    if (p != colon && !isdigit((unsigned char)*p)) return false;
+  }
+  int h = atoi(text), m = atoi(colon + 1);
+  if (h > 23 || m > 59) return false;
+  minutes = (uint16_t)(h * 60 + m);
+  return true;
+}
+
 // on/off, yes/no, 1/0, true/false
 bool parseOnOff(const char* text, bool& out) {
   if (equalsNoCase(text, "on") || equalsNoCase(text, "yes") || equalsNoCase(text, "1") || equalsNoCase(text, "true")) {
@@ -217,6 +230,10 @@ const KeyInfo kKeys[] = {
     {"led_brightness", "# 0-100 (%).\n", false},
     {"led_invert", "# LED lit when it should be off? Some boards are wired the other way round: on.\n", false},
     {"log", "\n# Save arrivals and departures to detector/log.csv on this card (on / off).\n", false},
+    {"quiet_hours", "\n# No beeps and no LED between quiet_from and quiet_to (on / off). Needs home Wi-Fi,\n"
+                    "# for the time.\n", false},
+    {"quiet_from", nullptr, false},
+    {"quiet_to", nullptr, false},
     {"brightness", "\n# ---------------------------------------------------------------- display\n"
                    "\n"
                    "# Screen brightness, 5-100 (%).\n", false},
@@ -485,6 +502,12 @@ FieldMap FieldMap::mirrored() const {
   return m;
 }
 
+bool Settings::quietAt(int minute) const {
+  if (!quietHours || minute < 0) return false;
+  if (quietFrom <= quietTo) return minute >= quietFrom && minute < quietTo;  // the same time twice = never
+  return minute >= quietFrom || minute < quietTo;
+}
+
 bool Settings::hasAlertZones() const {
   for (const Zone& z : zones) {
     if (z.type == ZoneType::Alert) return true;
@@ -634,6 +657,13 @@ ConfigLine applySetting(const char* key, const char* value, Settings& s, char* w
   } else if (equalsNoCase(key, "log")) {
     if (!parseOnOff(value, on)) return fail(why, whyLen, "log: on or off");
     s.logToSd = on;
+  } else if (equalsNoCase(key, "quiet_hours")) {
+    if (!parseOnOff(value, on)) return fail(why, whyLen, "quiet_hours: on or off");
+    s.quietHours = on;
+  } else if (equalsNoCase(key, "quiet_from")) {
+    if (!parseTime(value, s.quietFrom)) return fail(why, whyLen, "quiet_from: a time like 22:00");
+  } else if (equalsNoCase(key, "quiet_to")) {
+    if (!parseTime(value, s.quietTo)) return fail(why, whyLen, "quiet_to: a time like 7:00");
   } else if (equalsNoCase(key, "brightness")) {
     if (!parseLong(value, 5, 100, n)) return fail(why, whyLen, "brightness: 5 to 100");
     s.brightness = (uint8_t)n;
@@ -815,6 +845,12 @@ bool formatSetting(const char* key, const Settings& s, char* out, size_t outLen)
     onOff(s.ledInvert);
   } else if (!strcmp(key, "log")) {
     onOff(s.logToSd);
+  } else if (!strcmp(key, "quiet_hours")) {
+    onOff(s.quietHours);
+  } else if (!strcmp(key, "quiet_from")) {
+    snprintf(out, outLen, "%02u:%02u", s.quietFrom / 60 % 24, s.quietFrom % 60);
+  } else if (!strcmp(key, "quiet_to")) {
+    snprintf(out, outLen, "%02u:%02u", s.quietTo / 60 % 24, s.quietTo % 60);
   } else if (!strcmp(key, "brightness")) {
     snprintf(out, outLen, "%u", s.brightness);
   } else if (!strcmp(key, "dim_after")) {

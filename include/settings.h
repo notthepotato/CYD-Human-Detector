@@ -84,6 +84,11 @@ struct Settings {
   uint8_t ledBrightness = 100;  // 0..100 %
   bool ledInvert = false;       // LED lit when its pins are HIGH (some boards)
   bool logToSd = true;
+  bool quietHours = false;      // no beeps and no LED between these times (needs the clock: home Wi-Fi)
+  uint16_t quietFrom = 22 * 60, quietTo = 7 * 60;  // minutes after midnight
+
+  // `minuteOfDay` < 0 = the time isn't known. From 22:00 to 7:00 goes past midnight.
+  bool quietAt(int minuteOfDay) const;
 
   // Display
   bool useFeet = true;
@@ -147,6 +152,7 @@ enum : uint8_t {
   kFormatComments = 1,  // config.txt: explain each setting
   kFormatSecrets = 2,   // include passwords (the copy in flash only)
 };
+constexpr size_t kConfigTextMax = 7168;  // room for the longest config.txt, with some to spare
 // All settings as config.txt text. Returns the length written (always NUL-terminated), or the
 // length needed if `out` is too small.
 size_t formatSettings(const Settings& settings, uint8_t flags, char* out, size_t outLen);

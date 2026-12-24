@@ -652,7 +652,7 @@ void handleSettingsPost() {
 void handleConfigTxt() {
   if (!authorized()) return;
   const Snapshot& s = snapshot();
-  static char text[6144];
+  static char text[kConfigTextMax];
   formatSettings(s.settings, kFormatComments, text, sizeof(text));
   gServer.sendHeader("Content-Disposition", "attachment; filename=config.txt");
   gServer.send(200, "text/plain", text);
@@ -1061,6 +1061,14 @@ void timeText(char* out, size_t len) {
   struct tm t;
   localtime_r(&now, &t);
   strftime(out, len, "%Y-%m-%d %H:%M:%S", &t);
+}
+
+int minuteOfDay() {
+  time_t now = time(nullptr);
+  if (now < 1700000000) return -1;
+  struct tm t;
+  localtime_r(&now, &t);
+  return t.tm_hour * 60 + t.tm_min;
 }
 
 void clockText(char* out, size_t len) {

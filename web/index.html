@@ -34,7 +34,7 @@ canvas.radar{width:100%;aspect-ratio:4/3;display:block;border-radius:12px;backgr
 .row>label:not(.sw){flex:1;min-width:0}.row label small{display:block;color:var(--dim);font-size:13px}
 .row .v{min-width:64px;text-align:right;color:var(--text);font-variant-numeric:tabular-nums}
 input[type=range]{width:40%;accent-color:var(--accent)}
-select,input[type=text],input[type=password],input[type=number]{background:var(--panel2);color:var(--text);border:1px solid var(--line);border-radius:8px;padding:8px 10px;font:inherit;max-width:60%}
+select,input[type=text],input[type=password],input[type=time],input[type=number]{background:var(--panel2);color:var(--text);border:1px solid var(--line);border-radius:8px;padding:8px 10px;font:inherit;max-width:60%}
 input[type=number]{width:90px}
 .sw{position:relative;width:50px;height:30px;flex:none;display:block;cursor:pointer}.sw input{opacity:0;width:0;height:0}
 .sw i{position:absolute;inset:0;background:var(--grid);border-radius:15px;transition:.15s}
@@ -290,6 +290,9 @@ const FORM=[
   ["led_color","LED color","sel",["red","green","blue","yellow","white","purple","cyan"],"For Solid"],
   ["led_brightness","LED brightness","num",0,100,"",5,"%"],
   ["led_invert","LED wired inverted","bool","Lit when it should be off? Some boards need this"],
+  ["quiet_hours","Quiet hours","bool","No beeps and no LED between these times. Needs home Wi-Fi, to know the time"],
+  ["quiet_from","Quiet from","time"],
+  ["quiet_to","Quiet until","time"],
   ["log","Log to SD card","bool","Arrivals and departures, in detector/log.csv"]]],
  ["Display",[
   ["units","Units","sel",["ft","m"]],
@@ -325,6 +328,7 @@ function control(f){
   if(type=="dim"){help=f[3];return row(`<select data-k="${k}">${DIM.map(d=>`<option value="${d[0]}" ${d[0]==+v?"selected":""}>${d[1]}</option>`).join("")}</select>`)}
   if(type=="tz"){help=f[3];const list=S.timezones||[];const known=list.includes(v);return row(`<select data-k="${k}">${list.map(z=>`<option ${z==v?"selected":""}>${z}</option>`).join("")}${known?"":`<option selected value="${esc(v)}">${esc(v)}</option>`}</select>`)}
   if(type=="text"){help=f[3];return row(`<input type="text" data-k="${k}" value="${esc(v||"")}" maxlength="${f[4]||24}" autocapitalize="off" autocorrect="off" spellcheck="false">`)}
+  if(type=="time")return row(`<input type="time" data-k="${k}" value="${esc(v||"")}" required>`);
   if(type=="pw"){help=f[3];return row(`<input type="password" data-k="${k}" placeholder="${S[k+"_set"]?"(set)":"(none)"}" maxlength="${f[4]||32}" autocomplete="new-password">`)}
   if(type=="dist"){help=f[5];const cm=distCm(v),step=feet?1:.5,min=feet?Math.ceil(f[3]/FT):f[3]/100,max=feet?Math.floor(f[4]/FT):f[4]/100,val=feet?Math.round(cm/FT):Math.round(cm/50)/2;
     return row(`<input type="range" data-k="${k}" data-dist min="${min}" max="${max}" step="${step}" value="${val}"><span class="v" data-for="${k}">${val} ${feet?"ft":"m"}</span>`)}
@@ -338,7 +342,7 @@ function buildForm(force){
   const was=f.querySelectorAll(".row"),now=n.querySelectorAll(".row");
   if(was.length!=now.length){f.replaceChildren(...n.children);bindInputs(f)}
   else now.forEach((b,i)=>{const a=was[i],x=a.querySelector("[data-k]"),y=b.querySelector("[data-k]");
-    if(!force&&x&&x==document.activeElement&&/range|text|password/.test(x.type))return;
+    if(!force&&x&&x==document.activeElement&&/range|text|password|time/.test(x.type))return;
     if(!x||!y||x.min!=y.min||x.max!=y.max||x.placeholder!=y.placeholder||(x.options&&x.textContent!=y.textContent)){
       if(a.innerHTML!=b.innerHTML){a.replaceWith(b);bindInputs(b)}return}
     if(x.type=="checkbox")x.checked=y.checked;else if(x.value!=y.value)x.value=y.value;
@@ -360,7 +364,7 @@ function bindInputs(root){
     const k=i.dataset.k;
     if(i.type=="range"){i.oninput=()=>{const o=root.querySelector(`[data-for="${k}"]`);if(o)o.textContent=i.dataset.dist!=null?i.value+(feet?" ft":" m"):i.value+(i.dataset.unit||"")};i.onchange=()=>save(k,valueOf(i))}
     else if(i.type=="text"||i.type=="password"){i.onchange=()=>save(k,i.value.trim())}
-    else i.onchange=()=>save(k,valueOf(i))})}
+    else i.onchange=()=>{if(i.type!="time"||i.value)save(k,valueOf(i))}})}
 bindInputs($("#live"));
 document.addEventListener("click",async e=>{if(e.target.closest("[data-clearmap]")&&confirm("Forget the learned spots?")){if(S.filter=="field")await save("filter","medium");await save("field_filter","off");await save("field_map","off");buildForm();return}const b=e.target.closest("[data-act]");if(!b)return;
   if(b.dataset.confirm&&!confirm(b.dataset.confirm))return;

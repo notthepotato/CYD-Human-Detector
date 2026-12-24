@@ -24,7 +24,7 @@ SETTINGS = {
     "hold_time": "1.5", "ghost_filter": "on", "clutter_filter": "off", "clutter_seconds": "60",
     "still_targets": "on", "mirror": "off", "steady_filter": "off", "filter": "medium", "field_filter": "strict, normal", "use_field_map": "on", "show_raw": "off", "field_map": "0" * 40 + "00060006", "distance_offset": "0", "distance_scale": "100", "alert_distance": "15 ft", "clear_seconds": "3", "beeps": "2",
     "beep_hz": "2600", "volume": "high", "led": "alert", "led_color": "red", "led_brightness": "100",
-    "led_invert": "off", "log": "on", "brightness": "100", "dim_after": "0", "dim_brightness": "10",
+    "led_invert": "off", "log": "on", "quiet_hours": "off", "quiet_from": "22:00", "quiet_to": "07:00", "brightness": "100", "dim_after": "0", "dim_brightness": "10",
     "theme": "green", "trails": "on", "rotation": "1", "invert_colors": "off", "wifi": "hotspot",
     "wifi_ssid": "", "hostname": "humandetector", "timezone": "pacific", "mqtt": "off", "mqtt_host": "", "mqtt_port": "1883", "mqtt_user": "", "battery": "on",
     "battery_divider": "2", "battery_offset": "0", "zone1": "ignore, 120, 180, 220, 280", "zone2": "off",

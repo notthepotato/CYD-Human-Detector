@@ -23,7 +23,7 @@ A standalone people detector built from two cheap parts: the **ESP32-2432S028R "
 | **Join the hotspot by scanning the screen** | **Blue theme, meters** |
 | ![QR code with the hotspot name, password and address](docs/images/wifi-qr.png) | ![The radar in blue with distances in meters](docs/images/radar-blue-meters.png) |
 
-*Rendered at 2× by the firmware's own drawing code on a PC, with simulated people run through the real tracker. Colors on the panel vary a little between boards. More: [alerts](docs/images/settings-alerts.png), [display](docs/images/settings-display.png), [Wi-Fi](docs/images/settings-wifi.png), [battery](docs/images/settings-battery.png), [activity](docs/images/settings-activity.png), [updates](docs/images/settings-updates.png), [system](docs/images/settings-system.png), [touch calibration](docs/images/calibrate.png), [no radar](docs/images/no-radar.png), [start-up](docs/images/splash.png).*
+*Rendered at 2× by the firmware's own drawing code on a PC, with simulated people run through the real tracker. Colors on the panel vary a little between boards. More: [alerts](docs/images/settings-alerts.png), [display](docs/images/settings-display.png), [Wi-Fi](docs/images/settings-wifi.png), [battery](docs/images/settings-battery.png), [quiet hours](docs/images/settings-quiet.png), [activity](docs/images/settings-activity.png), [updates](docs/images/settings-updates.png), [system](docs/images/settings-system.png), [touch calibration](docs/images/calibrate.png), [no radar](docs/images/no-radar.png), [start-up](docs/images/splash.png).*
 
 **The web app** (on a phone):
 
@@ -231,6 +231,8 @@ Two equal resistors halve the voltage (a full cell's 4.2 V becomes 2.1 V, safe f
 ## LED and sound
 
 **LED** (Settings › Alerts & LED): **Off**, **Alert** (pulses red while someone is here; the default), **Status** (green when clear, red when someone is here, yellow with no radar) or **Solid** (always the color you pick). If it's lit when it should be off and the colors are wrong, your board's LED is wired the other way: turn on **LED wired inverted**.
+
+**Quiet hours:** no beeps and no LED between two times, such as 22:00 to 7:00. Everything is still shown, logged and sent to Home Assistant. It needs the time, so it only works on home Wi-Fi (once set, the clock keeps going without it until a restart).
 
 **Beeps** need a small speaker on the **SPEAK** connector: how many when someone arrives (0 = silent), pitch, and volume. **Test beep** to check.
 

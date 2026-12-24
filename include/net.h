@@ -85,5 +85,6 @@ bool restartDue();
 // Local time as "2026-12-23 21:05:33" (or "" until the clock is set), and "21:05".
 void timeText(char* out, size_t len);
 void clockText(char* out, size_t len);
+int minuteOfDay();  // local time, or -1 until the clock is set
 
 }  // namespace net

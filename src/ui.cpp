@@ -40,6 +40,7 @@ enum RowId : uint8_t {
   // distance check
   R_DistHelp, R_DistNow, R_DistReal, R_DistSave, R_DistState, R_DistClear,
   // alerts
+  R_Quiet, R_QuietFrom, R_QuietTo, R_QuietNote,
   R_AlertDistance, R_ZonesNote, R_Clear, R_Beeps, R_BeepHz, R_Volume, R_TestBeep, R_LedMode, R_LedColor,
   R_LedBrightness, R_LedInvert, R_Log,
   // display
@@ -394,6 +395,14 @@ int Ui::buildRows(const Status& st, Row* rows) const {
       snprintf(v, sizeof(v), "%u%%", s.ledBrightness);
       add(Kind::Number, R_LedBrightness, "LED brightness", v, s.ledMode != LedMode::Off);
       toggle(R_LedInvert, "LED wired inverted", s.ledInvert);
+      toggle(R_Quiet, "Quiet hours", s.quietHours);
+      if (s.quietHours) {
+        snprintf(v, sizeof(v), "%u:%02u", s.quietFrom / 60, s.quietFrom % 60);
+        add(Kind::Number, R_QuietFrom, "Quiet from", v);
+        snprintf(v, sizeof(v), "%u:%02u", s.quietTo / 60, s.quietTo % 60);
+        add(Kind::Number, R_QuietTo, "Quiet until", v);
+        add(Kind::Text, R_QuietNote, "No beeps or LED then. Needs home Wi-Fi, to know the time.");
+      }
       toggle(R_Log, "Log to SD card", s.logToSd);
       break;
 
@@ -601,6 +610,9 @@ void Ui::activate(const Row& row, int delta, uint32_t nowMs) {
       s.clearSeconds = (uint16_t)clampInt(v, 1, 600);
       break;
     }
+    case R_Quiet: s.quietHours = !s.quietHours; break;
+    case R_QuietFrom: s.quietFrom = (uint16_t)((s.quietFrom / 15 * 15 + 15 * delta + 1440) % 1440); break;
+    case R_QuietTo: s.quietTo = (uint16_t)((s.quietTo / 15 * 15 + 15 * delta + 1440) % 1440); break;
     case R_Beeps: s.beepCount = (uint8_t)clampInt(s.beepCount + delta, 0, 10); break;
     case R_BeepHz: s.beepHz = (uint16_t)clampInt(s.beepHz / 200 * 200 + 200 * delta, 200, 8000); break;
     case R_Volume: s.volume = (uint8_t)cycle(s.volume, delta, 3); break;

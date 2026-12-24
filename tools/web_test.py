@@ -111,6 +111,11 @@ def main():
             page.evaluate("slider.dispatchEvent(new Event('change'))")
             wait_setting("brightness", lambda v: v == "55")
             page.evaluate("slider.blur()")
+            page.click("input[data-k=quiet_hours] + i")
+            wait_setting("quiet_hours", lambda v: v == "on")
+            page.fill("input[data-k=quiet_from]", "21:30")
+            page.locator("input[data-k=quiet_from]").dispatch_event("change")
+            wait_setting("quiet_from", lambda v: v == "21:30")
 
             page.click("nav button[data-s=zones]")
             time.sleep(0.5)
