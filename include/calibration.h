@@ -55,3 +55,23 @@ float batteryVolts(uint32_t pinMv, uint16_t divider100, int16_t offsetMv);
 
 // Li-ion / LiPo cells in series, at rest: 0..100 %. (Under load it reads a little low.)
 int batteryPercent(float volts, int cells);
+
+// How many cells: `setting`, or if that's 0, a 12 V pack (3 cells, 9 to 12.6 V) or a 24 V one (6 cells,
+// 18 to 25.2 V). In between is a 24 V pack that is far too empty.
+int batteryCells(float volts, int setting);
+
+// When to say that the battery is low. Running a LiPo empty ruins it, and nothing here can switch it
+// off, so "empty" is repeated every minute.
+class BatteryWarning {
+ public:
+  enum class Event { None, Low, Empty };
+  Event update(bool valid, int percent, uint32_t nowMs);
+
+ private:
+  static constexpr int kLow = 10, kEmpty = 2, kFineAgain = 20;
+  static constexpr uint32_t kSureMs = 10000, kRepeatMs = 60000;
+  bool saidLow_ = false, saidEmpty_ = false;
+  uint32_t aboveLowMs_ = 0, aboveEmptyMs_ = 0;  // last time it wasn't
+  uint32_t emptySaidMs_ = 0;
+  bool started_ = false;
+};

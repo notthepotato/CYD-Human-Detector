@@ -1,6 +1,6 @@
 # Wiring
 
-![Schematic: a 5 V supply into VIN on P1, the radar on CN1, a speaker on P4, a battery of up to 30 V with its gauge on P3, and a microSD card](images/schematic.svg)
+![Schematic: a 5 V supply into VIN on P1, the radar on CN1, a speaker on P4, a 12 V or 24 V LiPo battery with its gauge on P3, and a microSD card](images/schematic.svg)
 
 This is for powering the detector with **5 V into the 5V pin**: the pin marked **VIN** (or **5V**) on the CYD's **P1** connector. The same 5 V also feeds the radar. Only the supply and the radar are needed; the speaker, battery gauge and SD card are optional.
 
@@ -41,15 +41,29 @@ An 8 Ω speaker across the two pins; for sound, either way round works. The boar
 | R2, 1 kΩ | **IO35** and **GND** |
 | 5 V buck converter, input rated 35 V or more, output 1 A or more | Battery **+** and **GND** in, **+5 V** and **GND** out. It takes the place of the 5 V supply. |
 
-The two resistors divide the voltage by 11, so 30 V becomes 2.7 V, under the ESP32's 3.3 V limit. Ordinary 1/4 W resistors are fine. **30 V is the most it's for**: that covers up to 7 Li-ion or LiPo cells in series (29.4 V full).
+For the 12 V and 24 V LiPo packs that airsoft guns use:
+
+| Pack | Cells | Full | Empty | IO35 when full |
+|---|---|---|---|---|
+| "12 V" (labelled 11.1 V, 3S) | 3 | 12.6 V | 9.9 V | 1.15 V |
+| "24 V" (labelled 22.2 V, 6S) | 6 | 25.2 V | 19.8 V | 2.29 V |
+
+The two resistors divide the voltage by 11, so 30 V becomes 2.7 V, under the ESP32's 3.3 V limit. Ordinary 1/4 W resistors are fine. **30 V is the most it's for**: that covers up to 7 LiPo cells in series (29.4 V full).
 
 - **Never connect battery + to a pin on the board.** Only R1 and the buck converter go to it.
 - **Solder R2 well.** If it comes loose, IO35 gets the battery's voltage through R1, which can destroy the board.
 - **Measure before connecting P3:** with the battery on, the wire for IO35 should read an eleventh of the battery's voltage, and never more than 2.8 V.
 - Set the buck converter to 5 V **before** connecting the board, if it's an adjustable one.
-- The resistors draw up to 2.7 mA all the time, about 65 mAh a day. Unplug the battery to store it.
 
-Then turn on **Settings › Battery › Battery gauge**, with **Divider ratio** 11.00 and **Cells in series** set to your pack's (7 to start with). The percentage is for Li-ion and LiPo; with another kind of battery, go by the volts.
+**Looking after a LiPo pack:**
+
+- **Put a 2 A fuse in the battery's + wire, close to the pack.** These packs can push out enough current to set thin wires on fire if something shorts.
+- **Unplug it when you're done.** Turning the screen dim doesn't turn the detector off, and the two resistors alone draw up to 2.3 mA, about 55 mAh a day. Running a LiPo empty ruins it and can make it unsafe to charge.
+- **The detector warns you, but it can't switch the battery off.** It says **BATTERY LOW** at 10% and **BATTERY EMPTY** every minute at about 3.4 V a cell. If it might be left alone, add a LiPo alarm on the pack's balance plug or a low-voltage cut-off.
+- **Charge it away from the detector,** on a LiPo balance charger set to the pack's number of cells, and don't leave it alone while it charges. Don't use a pack that's swollen or damaged.
+- Buy the socket that matches your pack's plug (often a small Tamiya or a Deans/T-plug), and check which side is + with a multimeter: a swapped + and − destroys the buck converter.
+
+Then turn on **Settings › Battery › Battery gauge**, with **Divider ratio** 11.00 and **LiPo cells** on **Auto**: it tells a 12 V pack from a 24 V one by the voltage. For a pack with another number of cells, set the number. The percentage is for LiPo and Li-ion; with another kind of battery, go by the volts.
 
 IO22 on P3 is the same pin as IO22 on CN1, which the radar uses, and IO21 drives the backlight: leave both open.
 

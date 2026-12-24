@@ -137,7 +137,7 @@ void pollBattery(const Settings& s, uint32_t nowMs) {
   float mv = sum / 8.0f;
   gBatMv = gBatMv <= 0 ? mv : gBatMv + (mv - gBatMv) * 0.1f;  // smooth over a few seconds
   gBatVolts = ::batteryVolts((uint32_t)gBatMv, s.batteryDivider, s.batteryOffsetMv);
-  gBatPercent = ::batteryPercent(gBatVolts, s.batteryCells);
+  gBatPercent = ::batteryPercent(gBatVolts, batteryCells(gBatVolts, s.batteryCells));
   gBatValid = gBatMv > 100;  // nothing connected reads ~0
 }
 

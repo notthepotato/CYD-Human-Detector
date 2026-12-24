@@ -312,8 +312,8 @@ void fillStatus(const Detector& d, ui::Status& st) {
 
   st.reportedCm = d.reportedCm;
   st.batteryReading = true;
-  st.batteryVolts = 27.44f;
-  st.batteryPercent = batteryPercent(st.batteryVolts, d.settings.batteryCells);
+  st.batteryVolts = 23.52f;
+  st.batteryPercent = batteryPercent(st.batteryVolts, batteryCells(st.batteryVolts, d.settings.batteryCells));
   r.battery = d.settings.battery;
   r.batteryPercent = st.batteryPercent;
   st.version = FW_VERSION;

@@ -353,12 +353,13 @@ static void testSettings() {
   CHECK(line("timezone = 5", s) == ConfigLine::Error);
   CHECK(line("battery_divider = 3.2", s) == ConfigLine::Applied && s.batteryDivider == 320);
   CHECK(line("battery_cells = 3", s) == ConfigLine::Applied && s.batteryCells == 3);
+  CHECK(line("battery_cells = auto", s) == ConfigLine::Applied && s.batteryCells == 0);
   CHECK(line("battery_cells = 8", s) == ConfigLine::Error && line("battery_cells = 0", s) == ConfigLine::Error);
   {  // Settings saved before 2.9.0, when the gauge was for one cell on equal resistors.
     Settings off, on, now;
     off.batteryDivider = on.batteryDivider = now.batteryDivider = 200;
     on.battery = true;
-    CHECK(updateOldSettings("battery = off\nbattery_divider = 2\n", off) && off.batteryDivider == 1100 && off.batteryCells == 7);
+    CHECK(updateOldSettings("battery = off\nbattery_divider = 2\n", off) && off.batteryDivider == 1100 && off.batteryCells == 0);
     CHECK(updateOldSettings("battery = on\nbattery_divider = 2\n", on) && on.batteryDivider == 200 && on.batteryCells == 1);
     CHECK(!updateOldSettings("battery_divider = 2\nbattery_cells = 7\n", now) && now.batteryDivider == 200);
   }
@@ -847,6 +848,40 @@ static void testCalibration() {
   CHECK(batteryPercent(3.80f, 1) == 50 && batteryPercent(3.725f, 1) > 25 && batteryPercent(3.725f, 1) < 38);
   CHECK(batteryPercent(29.4f, 7) == 100 && batteryPercent(26.6f, 7) == 50 && batteryPercent(22.0f, 7) == 0);
   CHECK(batteryPercent(11.4f, 3) == 50);
+  // The packs airsoft guns use: 12 V (3 cells) and 24 V (6), from full to flat.
+  for (float v = 9.0f; v <= 12.6f; v += 0.1f) CHECK(batteryCells(v, 0) == 3 && batteryCells(2 * v, 0) == 6);
+  CHECK(batteryCells(12.0f, 4) == 4);
+  CHECK(batteryCells(14.0f, 0) == 6 && batteryPercent(14.0f, 6) == 0);
+  {
+    using E = BatteryWarning::Event;
+    BatteryWarning w;
+    uint32_t now = 0;
+    int low = 0, empty = 0;
+    auto run = [&](bool valid, int percent, int seconds) {
+      low = empty = 0;
+      for (int i = 0; i < seconds * 4; i++) {
+        const E e = w.update(valid, percent, now += 250);
+        low += e == E::Low;
+        empty += e == E::Empty;
+      }
+    };
+    run(false, 0, 60);
+    CHECK(!low && !empty);  // no gauge, no warning
+    run(true, 50, 60);
+    run(true, 5, 5);
+    run(true, 15, 5);
+    CHECK(!low && !empty);  // a short dip
+    run(true, 9, 600);
+    CHECK(low == 1 && !empty);  // once
+    run(true, 12, 60);
+    run(true, 9, 60);
+    CHECK(!low);  // not again until it's been charged
+    run(true, 0, 185);
+    CHECK(!low && empty == 3);  // every minute
+    run(true, 90, 60);
+    run(true, 0, 30);
+    CHECK(!low && empty == 1);  // straight to empty
+  }
   int last = -1;
   for (float v = 3.2f; v < 4.3f; v += 0.01f) {  // never goes down as the voltage goes up
     int p = batteryPercent(v, 1);

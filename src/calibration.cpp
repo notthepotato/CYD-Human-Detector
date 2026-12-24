@@ -115,3 +115,27 @@ int batteryPercent(float volts, int cells) {
   }
   return 100;
 }
+
+int batteryCells(float volts, int setting) { return setting > 0 ? setting : (volts < 13.2f ? 3 : 6); }
+
+BatteryWarning::Event BatteryWarning::update(bool valid, int percent, uint32_t nowMs) {
+  if (!valid || !started_) {
+    aboveLowMs_ = aboveEmptyMs_ = nowMs;
+    started_ = valid;
+    if (!valid) saidLow_ = saidEmpty_ = false;
+    return Event::None;
+  }
+  if (percent > kLow) aboveLowMs_ = nowMs;
+  if (percent > kEmpty) aboveEmptyMs_ = nowMs;
+  if (percent >= kFineAgain) saidLow_ = saidEmpty_ = false;
+  if (nowMs - aboveEmptyMs_ >= kSureMs && (!saidEmpty_ || nowMs - emptySaidMs_ >= kRepeatMs)) {
+    saidLow_ = saidEmpty_ = true;
+    emptySaidMs_ = nowMs;
+    return Event::Empty;
+  }
+  if (nowMs - aboveLowMs_ >= kSureMs && !saidLow_) {
+    saidLow_ = true;
+    return Event::Low;
+  }
+  return Event::None;
+}

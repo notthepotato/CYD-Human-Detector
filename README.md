@@ -230,14 +230,14 @@ Optional (FAT32). The board uses a `detector` folder:
 
 ## Battery gauge
 
-For running it from a battery of up to 30 V, through a buck converter that makes the 5 V. Connect a voltage divider from the battery to **IO35** on the CYD's **P3** connector:
+For running it from a 12 V or 24 V LiPo pack, like the ones airsoft guns use (30 V at most), through a buck converter that makes the 5 V. Connect a voltage divider from the battery to **IO35** on the CYD's **P3** connector:
 
 ```
 battery + ──[ R1 10k ]──┬──[ R2 1k ]── GND
                         └── IO35 (P3)
 ```
 
-It divides the voltage by 11, so 30 V becomes 2.7 V, safe for the ESP32. Then **Settings › Battery › Battery gauge** on, **Divider ratio** = (R1 + R2) / R2 (11.00 for these), and **Cells in series** as in your pack, for the percentage (Li-ion or LiPo). If the reading differs from a multimeter, nudge **Match multimeter** until they agree. The percentage is for a resting battery; under load it reads a little low. The whole circuit, and what to check first: [docs/WIRING.md](docs/WIRING.md#battery-up-to-30-v-with-a-gauge-p3-optional).
+It divides the voltage by 11, so 30 V becomes 2.7 V, safe for the ESP32. Then **Settings › Battery › Battery gauge** on, **Divider ratio** = (R1 + R2) / R2 (11.00 for these), and **LiPo cells** on **Auto**, which tells a 12 V pack (3 cells) from a 24 V one (6 cells) by the voltage; for any other pack, set the number. It warns on the screen and with a beep at 10%, and every minute once the pack is empty, because running a LiPo empty ruins it. It can't switch the battery off, so unplug it. If the reading differs from a multimeter, nudge **Match multimeter** until they agree. The percentage is for a resting battery; under load it reads a little low. The whole circuit, and what to check first: [docs/WIRING.md](docs/WIRING.md#battery-up-to-30-v-with-a-gauge-p3-optional).
 
 ## LED and sound
 

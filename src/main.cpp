@@ -547,6 +547,17 @@ void updateLed(uint32_t now) {
   outputs::showLed(gSettings, state, now);
 }
 
+void warnAboutBattery(uint32_t now) {
+  static BatteryWarning warning;
+  const auto event = warning.update(outputs::batteryValid(), outputs::batteryPercent(), now);
+  if (event == BatteryWarning::Event::None) return;
+  const bool empty = event == BatteryWarning::Event::Empty;
+  gUi.notice(empty ? "BATTERY EMPTY" : "BATTERY LOW", empty ? "Unplug it now to save it" : "Charge it soon", now);
+  if (!gSettings.quietAt(net::minuteOfDay())) outputs::beep(gSettings, empty ? 3 : 1);
+  gLastActivityMs = now;  // not on a dimmed screen
+  Serial.printf("Battery %s: %.2f V\n", empty ? "empty" : "low", outputs::batteryVolts());
+}
+
 void updateBacklight(uint32_t now) {
   bool idle = gSettings.dimAfterS > 0 && !gPresence.present() && gUi.onRadar() &&
               now - gLastActivityMs > gSettings.dimAfterS * 1000UL;
@@ -926,6 +937,7 @@ void loop() {
 
   outputs::service(now);
   outputs::pollBattery(gSettings, now);
+  warnAboutBattery(now);
   updateLed(now);
   updateBacklight(now);
   publish(now);

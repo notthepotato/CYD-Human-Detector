@@ -471,8 +471,14 @@ int Ui::buildRows(const Status& st, Row* rows) const {
         add(Kind::Number, R_BatteryAdjust, "Match multimeter", v);
         snprintf(v, sizeof(v), "%.2f", s.batteryDivider / 100.0f);
         add(Kind::Number, R_BatteryDivider, "Divider ratio", v);
-        snprintf(v, sizeof(v), "%u", s.batteryCells);
-        add(Kind::Number, R_BatteryCells, "Cells in series", v);
+        if (s.batteryCells) {
+          snprintf(v, sizeof(v), "%u", s.batteryCells);
+        } else if (st.batteryReading) {
+          snprintf(v, sizeof(v), "Auto: %d", batteryCells(st.batteryVolts, 0));
+        } else {
+          snprintf(v, sizeof(v), "Auto");
+        }
+        add(Kind::Number, R_BatteryCells, "LiPo cells", v);
       }
       add(Kind::Text, R_BatteryHelp, "Battery + to R1 (10k) to IO35 on P3, then R2 (1k) to GND: ratio 11, for up to 30 V.");
       break;
@@ -696,7 +702,7 @@ void Ui::activate(const Row& row, int delta, uint32_t nowMs) {
     // battery
     case R_BatteryOn: s.battery = !s.battery; break;
     case R_BatteryAdjust: s.batteryOffsetMv = (int16_t)clampInt(s.batteryOffsetMv + (s.batteryDivider >= 500 ? 50 : 10) * delta, -2000, 2000); break;
-    case R_BatteryCells: s.batteryCells = (uint8_t)clampInt(s.batteryCells + delta, 1, 7); break;
+    case R_BatteryCells: s.batteryCells = (uint8_t)clampInt(s.batteryCells + delta, 0, 7); break;
     case R_BatteryDivider: s.batteryDivider = (uint16_t)clampInt(s.batteryDivider + 5 * delta, 100, 2000); break;
 
     // activity
