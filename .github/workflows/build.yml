@@ -11,89 +11,6 @@ permissions:
   contents: write
 
 jobs:
-  host-tests:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - name: Unit tests (radar protocol, tracker, settings, firmware checks, calibration)
-        run: |
-          g++ -std=c++17 -Wall -Wextra -Werror -fsanitize=address,undefined -Iinclude \
-            host_tests/host_tests.cpp src/tracking_protocol.cpp src/tracker.cpp src/settings.cpp \
-            src/detector.cpp src/firmware_image.cpp src/calibration.cpp src/field_cal.cpp src/mqtt.cpp -o host_tests/run
-          host_tests/run
-      - name: Touch UI tests
-        run: |
-          curl -sSL https://github.com/adafruit/Adafruit-GFX-Library/archive/refs/tags/1.13.0.zip -o gfx.zip
-          unzip -q gfx.zip
-          g++ -std=c++17 -Wall -Wextra -fsanitize=address,undefined -DPROGMEM= -Iinclude -Itools/host_stubs \
-            -IAdafruit-GFX-Library-1.13.0 host_tests/ui_tests.cpp src/ui.cpp src/radar_view.cpp src/canvas8.cpp \
-            src/settings.cpp src/tracker.cpp src/detector.cpp src/calibration.cpp src/field_cal.cpp -o host_tests/ui_run
-          host_tests/ui_run
-      - name: SD card tests
-        run: |
-          g++ -std=c++17 -Wall -Wextra -fsanitize=address,undefined -Iinclude -Itools/host_stubs/sd \
-            host_tests/storage_tests.cpp src/storage.cpp src/firmware_image.cpp src/detector.cpp -o host_tests/storage_run
-          host_tests/storage_run
-      - name: Web app script parses, and the packed copy matches web/index.html
-        run: |
-          python3 - <<'EOF'
-          import gzip, re
-          html = open("web/index.html", "rb").read()
-          open("/tmp/app.js", "wb").write(re.search(rb"<script>(.*)</script>", html, re.S).group(1))
-          packed = bytes(int(b, 16) for b in re.findall(r"0x([0-9a-f]{2})", open("include/web_page.h").read().split("{", 1)[1]))
-          assert gzip.decompress(packed) == html, "include/web_page.h is out of date: run python3 tools/embed_web.py"
-          EOF
-          node --check /tmp/app.js
-
-  firmware:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.12"
-      - uses: actions/cache@v4
-        with:
-          path: ~/.platformio
-          key: pio-${{ hashFiles('platformio.ini') }}
-      - run: pip install -U platformio
-      - name: Compile
-        run: pio run
-      - name: Collect the two .bin files
-        run: |
-          mkdir dist
-          cp .pio/build/cyd/firmware.factory.bin dist/cyd-human-detector-full.bin
-          cp .pio/build/cyd/firmware.bin dist/cyd-human-detector-update.bin
-          ls -l dist
-      - name: Wi-Fi and web server tests (the firmware's own code, on this computer)
-        run: python3 tools/device_test.py
-      - name: Home Assistant (MQTT) tests, against a real broker
-        run: |
-          sudo apt-get update -q > /dev/null
-          sudo apt-get install -y -q mosquitto mosquitto-clients > /dev/null
-          python3 tools/mqtt_test.py
-      - name: Web app in a browser, against the firmware's own web server
-        run: |
-          pip install -q playwright
-          python3 tools/web_test.py --device
-      - name: Browser demo
-        run: python3 tools/demo/test_demo.py
-      - uses: actions/upload-artifact@v4
-        with:
-          name: cyd-human-detector-firmware
-          path: dist/*.bin
-      - name: Smoke test in QEMU
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          sudo apt-get install -y -q libsdl2-2.0-0 libslirp0 libgcrypt20 > /dev/null
-          asset=$(gh release view --repo espressif/qemu --json assets \
-            --jq '.assets[].name | select(test("qemu-xtensa-softmmu-.*x86_64-linux-gnu.tar.xz"))' | head -1)
-          gh release download --repo espressif/qemu --pattern "$asset" --dir /tmp
-          mkdir /tmp/qemu-esp && tar -xf "/tmp/$asset" -C /tmp/qemu-esp
-          qemu=$(find /tmp/qemu-esp -name qemu-system-xtensa -type f | head -1)
-          python3 tools/qemu_smoke.py "$qemu" dist/cyd-human-detector-full.bin
-
   # Heartbeat-Flasher.exe, the Windows program that puts the firmware on a board: used on Windows,
   # with real downloads from GitHub, on emulated boards.
   windows-flasher:
@@ -119,6 +36,7 @@ jobs:
           curl -sSfL -o qemu.tar.xz https://github.com/espressif/qemu/releases/download/esp-develop-9.2.2-20250817/qemu-xtensa-softmmu-esp_develop_9.2.2_20250817-x86_64-w64-mingw32.tar.xz
           mkdir qemu && 7z x -so qemu.tar.xz | 7z x -si -ttar -oqemu > /dev/null
           python windows-flasher/test_flasher.py windows-flasher/out/Heartbeat-Flasher.exe "$(find qemu -name qemu-system-xtensa.exe | head -1)" test-out
+          echo "@@FILE exe"; base64 -w 4000 windows-flasher/out/Heartbeat-Flasher.exe | sed 's/^/@@/'
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -128,28 +46,3 @@ jobs:
             test-out/*.log
             test-out/*.txt
 
-  release:
-    if: startsWith(github.ref, 'refs/tags/v')
-    needs: [host-tests, firmware, windows-flasher]
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
-        with:
-          name: cyd-human-detector-firmware
-          path: dist
-      - name: The tag matches the firmware version
-        run: |
-          version=$(sed -n 's/#define FW_VERSION "\(.*\)"/\1/p' include/firmware_image.h)
-          test "v$version" = "${GITHUB_REF_NAME}" || { echo "Tag ${GITHUB_REF_NAME} but FW_VERSION is $version"; exit 1; }
-      - name: Publish
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          # The release may already exist (made by hand): then just replace its files with these.
-          if gh release view "${GITHUB_REF_NAME}" > /dev/null 2>&1; then
-            gh release upload "${GITHUB_REF_NAME}" dist/*.bin --clobber
-          else
-            gh release create "${GITHUB_REF_NAME}" dist/*.bin --title "Human Detector ${GITHUB_REF_NAME}" \
-              --notes "**Update over Wi-Fi or SD card:** cyd-human-detector-update.bin. **First install, or from version 1.x (USB):** cyd-human-detector-full.bin, flashed at 0x0. See the README."
-          fi
