@@ -14,6 +14,7 @@
 #include <Arduino.h>
 #include <Preferences.h>
 #include <esp_random.h>
+#include <esp_timer.h>
 #include <math.h>
 #include <qrcode.h>
 
@@ -81,6 +82,9 @@ int gQrSize = 0;
 char gQrFor[96] = "";
 
 constexpr uint32_t kSaveDelayMs = 500;  // settings are saved this long after the last change
+
+// Seconds since power-on. (millis() starts over after 49 days, which would garble the visit list.)
+uint32_t uptimeS() { return (uint32_t)(esp_timer_get_time() / 1000000); }
 
 // ------------------------------------------------------------------ settings
 
@@ -282,13 +286,21 @@ void handleRadar(uint32_t now) {
     if (gFieldCal.busy()) break;  // nobody counts while it's being calibrated: no alerts, no log
     if (!view::counts(gPeople[i], gSettings)) continue;
     gHere++;
-    if (!gNearestCm || gPeople[i].distanceCm() < gNearestCm) {
-      gNearestCm = gPeople[i].distanceCm();
+    const uint16_t cm = max((int)gPeople[i].distanceCm(), 1);  // 0 = nobody
+    if (!gNearestCm || cm < gNearestCm) {
+      gNearestCm = cm;
       zone = gPeople[i].alertZone;
     }
   }
   using E = PresenceTracker::Event;
   E event = gPresence.update(gNearestCm > 0, gNearestCm, now, gSettings.clearSeconds * 1000UL);
+  if (event == E::None) {
+    // Not while waiting for "clear": a visit ends when they were last seen.
+    if (gNearestCm > 0) gHistory.update(uptimeS(), gNearestCm, gHere);
+    return;
+  }
+  const uint32_t nowS = uptimeS();
+  const uint32_t duration = event == E::Left ? (gPresence.lastSeenMs() - gPresence.visitStartMs()) / 1000 : 0;
   char when[24];
   net::timeText(when, sizeof(when));
   if (event == E::Arrived) {
@@ -296,19 +308,14 @@ void handleRadar(uint32_t now) {
     gLastActivityMs = now;
     char shortWhen[20];
     snprintf(shortWhen, sizeof(shortWhen), "%.16s", when);  // without the seconds
-    gHistory.arrived(now / 1000, shortWhen, gNearestCm, gHere);
-  } else if (event == E::Left) {
-    gHistory.left(now / 1000);
-  } else if (gPresence.present()) {
-    gHistory.update(now / 1000, gNearestCm, gHere);
+    gHistory.arrived(nowS, shortWhen, gNearestCm, gHere);
+  } else {
+    gHistory.left(duration);
   }
-  if (event != E::None) {
-    uint32_t duration = event == E::Left ? (gPresence.lastSeenMs() - gPresence.visitStartMs()) / 1000 : 0;
-    char row[128];
-    formatLogRow(row, sizeof(row), when, now / 1000, event, gHere, gNearestCm, gPresence.closestCm(), duration, zone);
-    Serial.print(row);
-    if (gSettings.logToSd) storage::appendLog(row);
-  }
+  char row[128];
+  formatLogRow(row, sizeof(row), when, nowS, event, gHere, gNearestCm, gPresence.closestCm(), duration, zone);
+  Serial.print(row);
+  if (gSettings.logToSd) storage::appendLog(row);
 }
 
 // ------------------------------------------------------------------ input
@@ -337,7 +344,7 @@ void handleTouch(uint32_t now) {
   gUi.touch(r.down, r.x, r.y, r.rawX, r.rawY, now);
 }
 
-bool gBootDown = false, gBootHandled = false;
+bool gBootDown = false, gBootHandled = false, gBootWoke = false;
 uint32_t gBootChangedMs = 0;
 
 void handleBootButton(uint32_t now) {
@@ -352,8 +359,9 @@ void handleBootButton(uint32_t now) {
   gBootChangedMs = now;
   if (down) {
     gBootHandled = false;
+    gBootWoke = gDimmed;  // like a touch: the press that wakes the screen does nothing else
     gLastActivityMs = now;
-  } else if (!gBootHandled && heldMs < 1000) {
+  } else if (!gBootHandled && !gBootWoke && heldMs < 1000) {
     if (gUi.calibrating()) {
       gUi.cancelCalibration();
     } else if (!gUi.onRadar()) {
@@ -446,7 +454,7 @@ void handleSerial() {
       static const char* kCard[] = {"none", "OK", "error"};
       uint32_t now = millis();
       Serial.printf("Version %s, running %lu s, free memory %lu (lowest %lu, biggest piece %lu)\n", FW_VERSION,
-                    (unsigned long)(now / 1000), (unsigned long)ESP.getFreeHeap(), (unsigned long)ESP.getMinFreeHeap(),
+                    (unsigned long)uptimeS(), (unsigned long)ESP.getFreeHeap(), (unsigned long)ESP.getMinFreeHeap(),
                     (unsigned long)ESP.getMaxAllocHeap());
       Serial.printf("Radar %s, %.1f reports/s, %lu so far, %lu bad, lost %lu times. SD card %s. Slowest turn %lu ms\n",
                     radar::connected(now) ? "OK" : "not connected", radar::reportsPerSecond(),
@@ -658,7 +666,7 @@ void fillStatus(ui::Status& st, uint32_t now) {
   } else {
     snprintf(st.radarErrors, sizeof(st.radarErrors), "%lu bad, never lost", (unsigned long)radar::badFrames());
   }
-  st.uptimeS = now / 1000;
+  st.uptimeS = uptimeS();
   st.freeHeapKb = ESP.getFreeHeap() / 1024;
   st.history = &gHistory;
 }
@@ -668,6 +676,7 @@ void publish(uint32_t now) {
   gLastPublishMs = now;
   static net::Snapshot s;
   s.uptimeMs = now;
+  s.uptimeS = uptimeS();
   s.radarConnected = radar::connected(now);
   s.radarRate = radar::reportsPerSecond();
   s.frames = radar::frameCount();

@@ -48,7 +48,7 @@ class VisitHistory {
   static constexpr int kSize = 20;
   void arrived(uint32_t nowS, const char* timeText, uint16_t distanceCm, uint8_t people);
   void update(uint32_t nowS, uint16_t distanceCm, uint8_t people);  // while they're here
-  void left(uint32_t nowS);
+  void left(uint32_t durationS);  // as in the log: from arriving to when they were last seen
   int count() const { return count_; }
   const Visit& at(int newestFirst) const;  // 0 = newest
 

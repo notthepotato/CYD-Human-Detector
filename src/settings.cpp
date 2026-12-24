@@ -846,7 +846,7 @@ size_t formatSettings(const Settings& s, uint8_t flags, char* out, size_t outLen
   for (const KeyInfo& k : kKeys) {
     if (k.secret && !(flags & kFormatSecrets)) continue;
     if ((flags & kFormatComments) && k.comment) add(k.comment);
-    char value[96];
+    char value[136];  // room for a 63-character password with every character escaped
     formatSetting(k.key, s, value, sizeof(value));
     if ((flags & kFormatComments) && !custom && setByLevel(k.key)) add("# ");
     add(k.key);

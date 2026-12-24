@@ -46,7 +46,9 @@ A standalone people detector built from two cheap parts: the **ESP32-2432S028R "
 
 ## Wiring
 
-5 V, ground, and a serial link at 256000 baud:
+5 V, ground, and a serial link at 256000 baud. **The full schematic, with 5 V going in at the 5V pin and every other connection (speaker, battery gauge, SD card), is in [docs/WIRING.md](docs/WIRING.md).**
+
+[![Wiring schematic](docs/images/schematic.svg)](docs/WIRING.md)
 
 | Radar pin | CYD connector | CYD pin |
 |---|---|---|
@@ -102,7 +104,7 @@ Either file works for either route: the full image is recognized and only its ap
 | **Gear** (top right) | Settings |
 | **Tap a person** | Their distance and direction, and **Ignore spot**: a quick ignore zone for something that isn't a person (a fan, a curtain) |
 | **Double-tap** the radar | Trails on / off |
-| **BOOT** button | Back. On the radar page: fix inverted colors (some boards). |
+| **BOOT** button | Back. On the radar page: fix inverted colors (some boards). If the screen is dimmed, it only wakes it. |
 | Hold **BOOT** 3 s | Touch calibration |
 
 ### Settings on the screen
@@ -249,7 +251,7 @@ Two equal resistors halve the voltage (a full cell's 4.2 V becomes 2.1 V, safe f
 | `src/field_cal.cpp` | Field calibration: recording the walks, replaying them, choosing the filters (unit-tested) |
 | `src/settings.cpp` | Every setting: `config.txt` reading and writing, the web app's key/values (unit-tested) |
 | `src/ui.cpp` | Touch UI: settings pages, zone editor, calibration, dialogs (tested with simulated taps) |
-| `src/radar_view.cpp`, `src/canvas8.cpp`, `src/screen.cpp` | The radar screen, the in-memory image it's drawn into, sending changed rows to the display |
+| `src/radar_view.cpp`, `src/canvas8.cpp`, `src/screen.cpp` | The radar screen, the in-memory image it's drawn into, sending what changed to the display |
 | `src/net.cpp` | Wi-Fi, hotspot and sign-in page, the web server and its API, live view, firmware upload |
 | `src/firmware_image.cpp`, `src/ota.cpp`, `src/firmware_tag.cpp` | Checking and installing firmware files; the tag every build carries; rollback |
 | `src/storage.cpp`, `src/touch.cpp`, `src/outputs.cpp`, `src/radar.cpp` | SD card, touch panel, LED/speaker/battery, radar serial link |
@@ -273,7 +275,7 @@ python3 tools/device_test.py
 - `tools/qemu_smoke.py`: boots the real firmware in Espressif's QEMU, feeds it RD-03D frames of a person walking in and out, and checks the arrival, departure and radar-lost handling, then changes settings, cuts the power and checks they're all still there.
 - `tools/mock_server.py`: a fake detector for working on the web app (`python3 tools/mock_server.py`, then http://localhost:8080). `tools/web_test.py` drives it in a browser; with `--device`, against the firmware's own web server.
 - `tools/qemu_soak.py`: runs the firmware for as long as you like with three restless people, a bad radar cable and settings that keep changing, and watches its memory.
-- `tools/render_screens.py`: renders `docs/images/` from the firmware's drawing code.
+- `tools/render_screens.py`: renders `docs/images/` from the firmware's drawing code. `tools/draw_schematic.py` draws the wiring schematic, with the pin numbers from `include/pins.h`.
 
 **Releasing:** bump `FW_VERSION` in `include/firmware_image.h`, copy the two new `.bin` files into `prebuilt/`, push, then push a tag `v<version>` (or create a release with that tag on GitHub): GitHub Actions builds both `.bin` files and attaches them to the release.
 

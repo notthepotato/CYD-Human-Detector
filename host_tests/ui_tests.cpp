@@ -238,6 +238,19 @@ static void testZoneEditor() {
   r.press(40, 220);  // Cancel
   r.press((int)bx, (int)by);
   CHECK(!r.s.zones[0].active());
+
+  // The web app deletes the selected zone: where its Type button was does nothing.
+  Rig w;
+  w.s.zones[0] = {ZoneType::Ignore, -100, 100, 100, 300};
+  w.ui.openPage(ui::Ui::Page::Zones);
+  float px, py;
+  view::radarToScreen(0, 2000, px, py);
+  w.press((int)px, (int)py);
+  w.press(276, 186);
+  CHECK(w.s.zones[0].type == ZoneType::Alert);
+  w.s.zones[0] = Zone();
+  w.press(276, 186);
+  CHECK(!w.s.zones[0].active());
 }
 
 static void testCalibration() {

@@ -1,7 +1,7 @@
 // The 2.8" 320x240 display (ILI9341) and its backlight.
 //
-// Each frame is drawn in memory (Canvas8), then only the rows that changed since the last frame
-// are sent to the display, so the moving ping stays smooth and nothing flickers.
+// Each frame is drawn in memory (Canvas8), then only the parts that changed since the last
+// frame are sent to the display, so the moving ping stays smooth and nothing flickers.
 #pragma once
 #include <stdint.h>
 

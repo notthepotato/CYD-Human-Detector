@@ -207,6 +207,7 @@ int main(int argc, char** argv) {
       tracker.update(d, 3, now, trackerConfigFrom(s));
       static net::Snapshot snap;
       snap.uptimeMs = now;
+      snap.uptimeS = now / 1000;
       snap.radarConnected = true;
       snap.radarRate = 10;
       snap.frames = ++frames;
@@ -220,8 +221,8 @@ int main(int argc, char** argv) {
       }
       auto e = presence.update(snap.nearestCm > 0, snap.nearestCm, now, s.clearSeconds * 1000);
       if (e == PresenceTracker::Event::Arrived) history.arrived(now / 1000, "", snap.nearestCm, 1);
-      if (e == PresenceTracker::Event::Left) history.left(now / 1000);
-      if (presence.present()) history.update(now / 1000, snap.nearestCm, (uint8_t)snap.peopleCount);
+      if (e == PresenceTracker::Event::Left) history.left((presence.lastSeenMs() - presence.visitStartMs()) / 1000);
+      if (snap.nearestCm > 0) history.update(now / 1000, snap.nearestCm, (uint8_t)snap.peopleCount);
       snap.present = presence.present();
       snap.visits = presence.visits();
       snap.visitSeconds = snap.present ? (now - presence.visitStartMs()) / 1000 : 0;

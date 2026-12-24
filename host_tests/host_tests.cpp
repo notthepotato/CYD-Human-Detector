@@ -15,6 +15,7 @@
 #include <vector>
 
 #include "calibration.h"
+#include "changed_areas.h"
 #include "detector.h"
 #include "field_cal.h"
 #include "firmware_image.h"
@@ -127,6 +128,49 @@ static void testProtocol() {
   CHECK(trackingCmdMultiTarget(out, 4) == 0);
 }
 
+// ------------------------------------------------------------------ sending only what changed
+
+static void testChangedAreas() {
+  constexpr int W = 320, H = 240;
+  alignas(4) static uint8_t image[H][W], shown[H][W];
+  static ChangedAreas<W, H> areas;
+  long sent = 0;
+  int rects = 0;
+  auto send = [&](int x, int y, int w, int h) {
+    CHECK(x >= 0 && y >= 0 && w > 0 && h > 0 && x + w <= W && y + h <= H);
+    for (int i = y; i < y + h; i++) memcpy(&shown[i][x], &image[i][x], w);
+    sent += (long)w * h;
+    rects++;
+  };
+  auto frame = [&](bool everything) {
+    sent = rects = 0;
+    areas.update(everything, [&](int y) { return image[y]; }, send);
+    CHECK(memcmp(image, shown, sizeof(image)) == 0);  // the display always ends up right
+  };
+  memset(shown, 0xEE, sizeof(shown));
+  frame(true);
+  CHECK(sent == W * H && rects == 1);
+  frame(false);
+  CHECK(sent == 0);
+  image[239][319] = 1;  // the very last pixel
+  frame(false);
+  CHECK(sent == 80 && rects == 1);
+  for (int y = 0; y < 30; y++) image[y][5] = image[y + 200][310] = 7;  // two corners: not all in between
+  frame(false);
+  CHECK(sent == 2 * 30 * 80 && rects == 2);
+  frame(true);
+  CHECK(sent == W * H && rects == 1);
+  // Random drawing, from single pixels to big blocks: small changes of any kind must all be noticed.
+  std::mt19937 rng(5);
+  for (int i = 0; i < 4000; i++) {
+    for (int k = rng() % 6; k >= 0; k--) {
+      int w = 1 + rng() % (k ? 4 : 120), h = 1 + rng() % (k ? 3 : 60), x = rng() % (W - w + 1), y = rng() % (H - h + 1);
+      for (int j = 0; j < h; j++) memset(&image[y + j][x], rng() % 32, w);
+    }
+    frame(false);
+  }
+}
+
 // ------------------------------------------------------------------ presence, visits, log
 
 static void testPresence() {
@@ -154,11 +198,11 @@ static void testPresence() {
   h.update(15, 120, 2);
   CHECK(h.count() == 1 && h.at(0).ongoing && h.at(0).durationS == 5 && h.at(0).closestCm == 120 &&
         h.at(0).mostPeople == 2 && strcmp(h.at(0).time, "21:05") == 0);
-  h.left(20);
-  CHECK(!h.at(0).ongoing && h.at(0).durationS == 10);
+  h.left(4);  // last seen a little before the latest update
+  CHECK(!h.at(0).ongoing && h.at(0).durationS == 4);
   for (int i = 0; i < 25; i++) {
     h.arrived(100 + i, "", 200, 1);
-    h.left(101 + i);
+    h.left(1);
   }
   CHECK(h.count() == VisitHistory::kSize && h.at(0).startS == 124 && h.at(VisitHistory::kSize - 1).startS == 105);
 
@@ -288,6 +332,14 @@ static void testSettings() {
   CHECK(line("wifi_password = short", s) == ConfigLine::Error);
   CHECK(line("wifi_password = abc#1234", s) == ConfigLine::Applied && strcmp(s.wifiPassword, "abc#1234") == 0);
   CHECK(line("wifi_password = abc #1234", s) == ConfigLine::Error);  // " #" starts a comment: "abc"
+  {  // the longest password, every character escaped, survives saving and loading
+    Settings in, out;
+    memset(in.wifiPassword, '"', 63);
+    static char text[6144];
+    char why[80];
+    CHECK(formatSettings(in, kFormatSecrets, text, sizeof(text)) < sizeof(text));
+    CHECK(applyConfigText(text, out, nullptr, why, sizeof(why)) == 0 && !strcmp(in.wifiPassword, out.wifiPassword));
+  }
   CHECK(line("wifi_password = \"abc #1234\"", s) == ConfigLine::Applied && strcmp(s.wifiPassword, "abc #1234") == 0);
   CHECK(line("wifi_ssid = \"Cafe \\\"Wifi\\\"\"", s) == ConfigLine::Applied && strcmp(s.wifiSsid, "Cafe \"Wifi\"") == 0);
   CHECK(line("wifi_ssid = 123456789012345678901234567890123", s) == ConfigLine::Error);  // 33 chars
@@ -1157,6 +1209,7 @@ int main() {
   testFieldCalibration();
   testDistance();
   testProtocol();
+  testChangedAreas();
   testPresence();
   testSettings();
   testTrackerBasics();

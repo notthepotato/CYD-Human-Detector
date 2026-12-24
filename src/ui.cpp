@@ -718,7 +718,7 @@ Ui::Part Ui::hitTest(int x, int y, int& rowIndex) const {
     case Page::Zones:
       if (y < kHeaderH && x < 64) return Part::Back;
       if (inside(x, y, kAddX, kAddY, kAddW, kAddH)) return Part::Add;
-      if (zoneSel_ >= 0 && zoneMode_ == ZoneMode::Idle) {
+      if (zoneSel_ >= 0 && s_->zones[zoneSel_].active() && zoneMode_ == ZoneMode::Idle) {  // or the web app deleted it
         if (inside(x, y, kTypeX, kTypeY, kTypeW, kTypeH)) return Part::Type;
         if (inside(x, y, kDelX, kDelY, kDelW, kDelH)) return Part::Delete;
       }

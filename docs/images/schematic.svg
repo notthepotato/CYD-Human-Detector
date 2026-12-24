@@ -1,0 +1,208 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1500 1090" width="1500" height="1090" font-family="Helvetica, Arial, sans-serif">
+<title>CYD Human Detector wiring schematic</title>
+<rect width="1500" height="1090" fill="#fdfdfb"/>
+<text x="50" y="52" font-size="26" fill="#1c2530" text-anchor="start" font-weight="bold">CYD Human Detector: wiring schematic</text>
+<text x="50" y="78" font-size="14" fill="#667" text-anchor="start">5 V goes in at the 5V pin (VIN) of connector P1. Pin numbers come from include/pins.h. Dashed boxes are optional.</text>
+<rect x="600" y="110" width="340" height="660" rx="10" fill="#fff8dc" stroke="#a08020" stroke-width="3"/>
+<text x="770" y="142" font-size="19" fill="#1c2530" text-anchor="middle" font-weight="bold">ESP32-2432S028R</text>
+<text x="770" y="162" font-size="13" fill="#667" text-anchor="middle">&quot;Cheap Yellow Display&quot; (CYD)</text>
+<rect x="600" y="218" width="110" height="134" rx="3" fill="#f4f6f8" stroke="#1c2530" stroke-width="1.5"/>
+<text x="655" y="196" font-size="16" fill="#1c2530" text-anchor="middle" font-weight="bold">P1</text>
+<text x="655" y="212" font-size="11" fill="#667" text-anchor="middle">serial / power</text>
+<text x="610" y="245" font-size="14" fill="#1c2530" text-anchor="start" font-weight="bold">VIN (5V)</text>
+<polyline points="600,240 570,240" fill="none" stroke="#222" stroke-width="2.5"/>
+<text x="610" y="275" font-size="14" fill="#1c2530" text-anchor="start" font-weight="bold">TX</text>
+<polyline points="600,270 570,270" fill="none" stroke="#222" stroke-width="2.5"/>
+<text x="610" y="305" font-size="14" fill="#1c2530" text-anchor="start" font-weight="bold">RX</text>
+<polyline points="600,300 570,300" fill="none" stroke="#222" stroke-width="2.5"/>
+<text x="610" y="335" font-size="14" fill="#1c2530" text-anchor="start" font-weight="bold">GND</text>
+<polyline points="600,330 570,330" fill="none" stroke="#222" stroke-width="2.5"/>
+<rect x="600" y="478" width="110" height="134" rx="3" fill="#f4f6f8" stroke="#1c2530" stroke-width="1.5"/>
+<text x="655" y="456" font-size="16" fill="#1c2530" text-anchor="middle" font-weight="bold">CN1</text>
+<text x="655" y="472" font-size="11" fill="#667" text-anchor="middle">I2C / GPIO</text>
+<text x="610" y="505" font-size="14" fill="#1c2530" text-anchor="start" font-weight="bold">GND</text>
+<polyline points="600,500 570,500" fill="none" stroke="#222" stroke-width="2.5"/>
+<text x="610" y="535" font-size="14" fill="#1c2530" text-anchor="start" font-weight="bold">IO22</text>
+<polyline points="600,530 570,530" fill="none" stroke="#222" stroke-width="2.5"/>
+<text x="610" y="565" font-size="14" fill="#1c2530" text-anchor="start" font-weight="bold">IO27</text>
+<polyline points="600,560 570,560" fill="none" stroke="#222" stroke-width="2.5"/>
+<text x="610" y="595" font-size="14" fill="#1c2530" text-anchor="start" font-weight="bold">3V3</text>
+<polyline points="600,590 570,590" fill="none" stroke="#222" stroke-width="2.5"/>
+<rect x="830" y="228" width="110" height="74" rx="3" fill="#f4f6f8" stroke="#1c2530" stroke-width="1.5"/>
+<text x="885" y="206" font-size="16" fill="#1c2530" text-anchor="middle" font-weight="bold">P4</text>
+<text x="885" y="222" font-size="11" fill="#667" text-anchor="middle">SPEAK</text>
+<text x="930" y="255" font-size="14" fill="#1c2530" text-anchor="end" font-weight="bold">SPK +</text>
+<polyline points="940,250 970,250" fill="none" stroke="#222" stroke-width="2.5"/>
+<text x="930" y="285" font-size="14" fill="#1c2530" text-anchor="end" font-weight="bold">SPK -</text>
+<polyline points="940,280 970,280" fill="none" stroke="#222" stroke-width="2.5"/>
+<rect x="830" y="408" width="110" height="134" rx="3" fill="#f4f6f8" stroke="#1c2530" stroke-width="1.5"/>
+<text x="885" y="386" font-size="16" fill="#1c2530" text-anchor="middle" font-weight="bold">P3</text>
+<text x="885" y="402" font-size="11" fill="#667" text-anchor="middle">GPIO</text>
+<text x="930" y="435" font-size="14" fill="#1c2530" text-anchor="end" font-weight="bold">GND</text>
+<polyline points="940,430 970,430" fill="none" stroke="#222" stroke-width="2.5"/>
+<text x="930" y="465" font-size="14" fill="#1c2530" text-anchor="end" font-weight="bold">IO35</text>
+<polyline points="940,460 970,460" fill="none" stroke="#222" stroke-width="2.5"/>
+<text x="930" y="495" font-size="14" fill="#1c2530" text-anchor="end" font-weight="bold">IO22</text>
+<polyline points="940,490 970,490" fill="none" stroke="#222" stroke-width="2.5"/>
+<text x="930" y="525" font-size="14" fill="#1c2530" text-anchor="end" font-weight="bold">IO21</text>
+<polyline points="940,520 970,520" fill="none" stroke="#222" stroke-width="2.5"/>
+<rect x="830" y="658" width="110" height="44" rx="3" fill="#f4f6f8" stroke="#1c2530" stroke-width="1.5"/>
+<text x="885" y="636" font-size="16" fill="#1c2530" text-anchor="middle" font-weight="bold">microSD</text>
+<text x="885" y="652" font-size="11" fill="#667" text-anchor="middle">slot</text>
+<text x="930" y="685" font-size="14" fill="#1c2530" text-anchor="end" font-weight="bold">card</text>
+<polyline points="940,680 970,680" fill="none" stroke="#222" stroke-width="2.5"/>
+<rect x="50" y="200" width="190" height="110" rx="6" fill="#fdeaea" stroke="#d02020" stroke-width="2"/>
+<text x="66" y="226" font-size="16" fill="#1c2530" text-anchor="start" font-weight="bold">5 V SUPPLY</text>
+<text x="66" y="246" font-size="12" fill="#667" text-anchor="start">regulated 5 V DC</text>
+<text x="66" y="262" font-size="12" fill="#667" text-anchor="start">1 A or more</text>
+<text x="228" y="245" font-size="20" fill="#d02020" text-anchor="end" font-weight="bold">+</text>
+<text x="228" y="295" font-size="20" fill="#1c2530" text-anchor="end" font-weight="bold">-</text>
+<polyline points="240,240 570,240" fill="none" stroke="#d02020" stroke-width="3.5"/>
+<polyline points="240,290 265,290" fill="none" stroke="#222" stroke-width="2.5"/>
+<polyline points="265,290 265,300" fill="none" stroke="#222" stroke-width="2.5"/>
+<polyline points="252,300 278,300" fill="none" stroke="#222" stroke-width="2.5"/>
+<polyline points="257,306 273,306" fill="none" stroke="#222" stroke-width="2.5"/>
+<polyline points="262,312 268,312" fill="none" stroke="#222" stroke-width="2.5"/>
+<text x="283" y="314" font-size="12" fill="#1c2530" text-anchor="start">GND</text>
+<text x="420" y="230" font-size="14" fill="#d02020" text-anchor="middle" font-weight="bold">+5 V</text>
+<polyline points="350,240 350,256" fill="none" stroke="#222" stroke-width="2.5"/>
+<polyline points="337,256 363,256" fill="none" stroke="#222" stroke-width="3"/>
+<polyline points="337,264 363,264" fill="none" stroke="#222" stroke-width="3"/>
+<polyline points="350,264 350,280" fill="none" stroke="#222" stroke-width="2.5"/>
+<text x="370" y="256" font-size="14" fill="#1c2530" text-anchor="start" font-weight="bold">C1</text>
+<text x="370" y="272" font-size="12" fill="#667" text-anchor="start">470 uF, 10 V</text>
+<text x="370" y="287" font-size="12" fill="#667" text-anchor="start">optional: steadies</text>
+<text x="370" y="302" font-size="12" fill="#667" text-anchor="start">the radar&#x27;s bursts</text>
+<circle cx="350" cy="240" r="5" fill="#d02020"/>
+<polyline points="350,280 350,290" fill="none" stroke="#222" stroke-width="2.5"/>
+<polyline points="337,290 363,290" fill="none" stroke="#222" stroke-width="2.5"/>
+<polyline points="342,296 358,296" fill="none" stroke="#222" stroke-width="2.5"/>
+<polyline points="347,302 353,302" fill="none" stroke="#222" stroke-width="2.5"/>
+<polyline points="565,275 575,265" fill="none" stroke="#667" stroke-width="2"/>
+<polyline points="565,265 575,275" fill="none" stroke="#667" stroke-width="2"/>
+<text x="558" y="275" font-size="12" fill="#667" text-anchor="end"></text>
+<polyline points="565,305 575,295" fill="none" stroke="#667" stroke-width="2"/>
+<polyline points="565,295 575,305" fill="none" stroke="#667" stroke-width="2"/>
+<text x="558" y="305" font-size="12" fill="#667" text-anchor="end"></text>
+<polygon points="570,330 561,319 522,319 522,341 561,341" fill="#fff" stroke="#222" stroke-width="2"/>
+<text x="541.5" y="335" font-size="13" fill="#222" text-anchor="middle" font-weight="bold">GND</text>
+<rect x="50" y="440" width="210" height="210" rx="6" fill="#e8f1fb" stroke="#1565c0" stroke-width="2"/>
+<text x="66" y="468" font-size="16" fill="#1c2530" text-anchor="start" font-weight="bold">24 GHz RADAR</text>
+<text x="66" y="488" font-size="13" fill="#1c2530" text-anchor="start">Ai-Thinker RD-03D</text>
+<text x="66" y="505" font-size="13" fill="#1c2530" text-anchor="start">or HLK-LD2450</text>
+<text x="66" y="606" font-size="12" fill="#667" text-anchor="start">Go by the labels</text>
+<text x="66" y="621" font-size="12" fill="#667" text-anchor="start">printed on the module:</text>
+<text x="66" y="636" font-size="12" fill="#667" text-anchor="start">the pin order varies.</text>
+<text x="250" y="475" font-size="14" fill="#1c2530" text-anchor="end" font-weight="bold">5V</text>
+<text x="250" y="535" font-size="14" fill="#1c2530" text-anchor="end" font-weight="bold">RX</text>
+<text x="250" y="565" font-size="14" fill="#1c2530" text-anchor="end" font-weight="bold">TX</text>
+<text x="250" y="615" font-size="14" fill="#1c2530" text-anchor="end" font-weight="bold">GND</text>
+<polyline points="490,240 490,470 260,470" fill="none" stroke="#d02020" stroke-width="3.5"/>
+<circle cx="490" cy="240" r="5" fill="#d02020"/>
+<polyline points="260,530 570,530" fill="none" stroke="#1b7f3b" stroke-width="2.5"/>
+<polyline points="260,560 570,560" fill="none" stroke="#1565c0" stroke-width="2.5"/>
+<polyline points="260,610 295,610" fill="none" stroke="#222" stroke-width="2.5"/>
+<polyline points="295,610 295,620" fill="none" stroke="#222" stroke-width="2.5"/>
+<polyline points="282,620 308,620" fill="none" stroke="#222" stroke-width="2.5"/>
+<polyline points="287,626 303,626" fill="none" stroke="#222" stroke-width="2.5"/>
+<polyline points="292,632 298,632" fill="none" stroke="#222" stroke-width="2.5"/>
+<text x="313" y="634" font-size="12" fill="#1c2530" text-anchor="start">GND</text>
+<text x="415" y="522" font-size="12" fill="#1b7f3b" text-anchor="middle">board to radar</text>
+<text x="415" y="578" font-size="12" fill="#1565c0" text-anchor="middle">radar to board, 256000 baud</text>
+<polygon points="570,500 561,489 522,489 522,511 561,511" fill="#fff" stroke="#222" stroke-width="2"/>
+<text x="541.5" y="505" font-size="13" fill="#222" text-anchor="middle" font-weight="bold">GND</text>
+<polyline points="565,595 575,585" fill="none" stroke="#667" stroke-width="2"/>
+<polyline points="565,585 575,595" fill="none" stroke="#667" stroke-width="2"/>
+<text x="558" y="595" font-size="12" fill="#667" text-anchor="end">leave open</text>
+<rect x="1090" y="205" width="360" height="110" rx="6" fill="none" stroke="#667" stroke-width="1.5" stroke-dasharray="8 6"/>
+<polyline points="970,250 1130,250" fill="none" stroke="#7b3fa0" stroke-width="2.5"/>
+<polyline points="970,280 1130,280" fill="none" stroke="#7b3fa0" stroke-width="2.5"/>
+<rect x="1130" y="243" width="16" height="44" rx="2" fill="#fff" stroke="#1c2530" stroke-width="2"/>
+<polygon points="1146,247 1172,226 1172,304 1146,283" fill="#fff" stroke="#1c2530" stroke-width="2"/>
+<text x="1190" y="250" font-size="15" fill="#1c2530" text-anchor="start" font-weight="bold">SPEAKER, 8 ohm</text>
+<text x="1190" y="270" font-size="12" fill="#667" text-anchor="start">Both wires go only to the speaker:</text>
+<text x="1190" y="286" font-size="12" fill="#667" text-anchor="start">never connect one to GND.</text>
+<rect x="1090" y="335" width="385" height="270" rx="6" fill="none" stroke="#667" stroke-width="1.5" stroke-dasharray="8 6"/>
+<text x="1104" y="358" font-size="15" fill="#1c2530" text-anchor="start" font-weight="bold">BATTERY GAUGE</text>
+<polygon points="970,430 979,419 1018,419 1018,441 979,441" fill="#fff" stroke="#222" stroke-width="2"/>
+<text x="998.5" y="435" font-size="13" fill="#222" text-anchor="middle" font-weight="bold">GND</text>
+<polyline points="970,460 1230,460" fill="none" stroke="#7b3fa0" stroke-width="2.5"/>
+<polyline points="965,495 975,485" fill="none" stroke="#667" stroke-width="2"/>
+<polyline points="965,485 975,495" fill="none" stroke="#667" stroke-width="2"/>
+<text x="982" y="495" font-size="12" fill="#667" text-anchor="start">same pin as CN1</text>
+<polyline points="965,525 975,515" fill="none" stroke="#667" stroke-width="2"/>
+<polyline points="965,515 975,525" fill="none" stroke="#667" stroke-width="2"/>
+<text x="982" y="525" font-size="12" fill="#667" text-anchor="start">leave open</text>
+<polyline points="1130,460 1130,476" fill="none" stroke="#222" stroke-width="2.5"/>
+<polyline points="1117,476 1143,476" fill="none" stroke="#222" stroke-width="3"/>
+<polyline points="1117,484 1143,484" fill="none" stroke="#222" stroke-width="3"/>
+<polyline points="1130,484 1130,500" fill="none" stroke="#222" stroke-width="2.5"/>
+<text x="1150" y="476" font-size="14" fill="#1c2530" text-anchor="start" font-weight="bold">C2</text>
+<text x="1150" y="492" font-size="12" fill="#667" text-anchor="start">100 nF</text>
+<circle cx="1130" cy="460" r="5" fill="#7b3fa0"/>
+<polyline points="1130,500 1130,510" fill="none" stroke="#222" stroke-width="2.5"/>
+<polyline points="1117,510 1143,510" fill="none" stroke="#222" stroke-width="2.5"/>
+<polyline points="1122,516 1138,516" fill="none" stroke="#222" stroke-width="2.5"/>
+<polyline points="1127,522 1133,522" fill="none" stroke="#222" stroke-width="2.5"/>
+<text x="1148" y="524" font-size="12" fill="#1c2530" text-anchor="start">GND</text>
+<circle cx="1230" cy="460" r="5" fill="#7b3fa0"/>
+<rect x="1221" y="465" width="18" height="50" rx="2" fill="#fff" stroke="#1c2530" stroke-width="2"/>
+<text x="1246" y="487" font-size="14" fill="#1c2530" text-anchor="start" font-weight="bold">R2</text>
+<text x="1246" y="504" font-size="13" fill="#1c2530" text-anchor="start">100k</text>
+<polyline points="1230,515 1230,520" fill="none" stroke="#222" stroke-width="2.5"/>
+<polyline points="1230,520 1230,530" fill="none" stroke="#222" stroke-width="2.5"/>
+<polyline points="1217,530 1243,530" fill="none" stroke="#222" stroke-width="2.5"/>
+<polyline points="1222,536 1238,536" fill="none" stroke="#222" stroke-width="2.5"/>
+<polyline points="1227,542 1233,542" fill="none" stroke="#222" stroke-width="2.5"/>
+<text x="1248" y="544" font-size="12" fill="#1c2530" text-anchor="start">GND</text>
+<polyline points="1230,460 1255,460" fill="none" stroke="#7b3fa0" stroke-width="2.5"/>
+<rect x="1255" y="451" width="50" height="18" rx="2" fill="#fff" stroke="#1c2530" stroke-width="2"/>
+<text x="1280" y="428" font-size="14" fill="#1c2530" text-anchor="middle" font-weight="bold">R1</text>
+<text x="1280" y="444" font-size="13" fill="#1c2530" text-anchor="middle">100k</text>
+<polyline points="1305,460 1390,460 1390,480" fill="none" stroke="#d02020" stroke-width="2.5"/>
+<polyline points="1390,460 1390,412" fill="none" stroke="#d02020" stroke-width="2.5"/>
+<circle cx="1390" cy="460" r="5" fill="#d02020"/>
+<polyline points="1374,480 1406,480" fill="none" stroke="#222" stroke-width="3"/>
+<polyline points="1382,489 1398,489" fill="none" stroke="#222" stroke-width="3"/>
+<polyline points="1374,498 1406,498" fill="none" stroke="#222" stroke-width="3"/>
+<polyline points="1382,507 1398,507" fill="none" stroke="#222" stroke-width="3"/>
+<polyline points="1390,507 1390,520" fill="none" stroke="#222" stroke-width="2.5"/>
+<polyline points="1390,520 1390,530" fill="none" stroke="#222" stroke-width="2.5"/>
+<polyline points="1377,530 1403,530" fill="none" stroke="#222" stroke-width="2.5"/>
+<polyline points="1382,536 1398,536" fill="none" stroke="#222" stroke-width="2.5"/>
+<polyline points="1387,542 1393,542" fill="none" stroke="#222" stroke-width="2.5"/>
+<text x="1408" y="544" font-size="12" fill="#1c2530" text-anchor="start">GND</text>
+<text x="1330" y="566" font-size="12" fill="#667" text-anchor="start">1 Li-ion / LiPo</text>
+<text x="1330" y="581" font-size="12" fill="#667" text-anchor="start">cell, 3.0-4.2 V</text>
+<rect x="1310" y="366" width="150" height="46" rx="6" fill="#fff" stroke="#1c2530" stroke-width="2"/>
+<text x="1385" y="385" font-size="13" fill="#1c2530" text-anchor="middle" font-weight="bold">charger + 5 V boost</text>
+<text x="1385" y="402" font-size="11" fill="#667" text-anchor="middle">in place of the supply</text>
+<polygon points="1310,389 1301,378 1253,378 1253,400 1301,400" fill="#fff" stroke="#d02020" stroke-width="2"/>
+<text x="1277" y="394" font-size="13" fill="#d02020" text-anchor="middle" font-weight="bold">+5 V</text>
+<rect x="1090" y="625" width="360" height="110" rx="6" fill="none" stroke="#667" stroke-width="1.5" stroke-dasharray="8 6"/>
+<polyline points="970,680 1120,680" fill="none" stroke="#1b7f3b" stroke-width="5"/>
+<polygon points="1120,645 1160,645 1172,657 1172,715 1120,715" fill="#fff" stroke="#1c2530" stroke-width="2"/>
+<text x="1190" y="658" font-size="15" fill="#1c2530" text-anchor="start" font-weight="bold">microSD CARD</text>
+<text x="1190" y="678" font-size="12" fill="#667" text-anchor="start">FAT32, up to 32 GB. Plugs into the slot.</text>
+<text x="1190" y="696" font-size="12" fill="#667" text-anchor="start">CS IO5, MOSI IO23,</text>
+<text x="1190" y="712" font-size="12" fill="#667" text-anchor="start">CLK IO18, MISO IO19</text>
+<rect x="50" y="800" width="1425" height="260" rx="6" fill="#f4f6f8" stroke="#667" stroke-width="1.5"/>
+<text x="70" y="830" font-size="15" fill="#1c2530" text-anchor="start" font-weight="bold">ALREADY CONNECTED ON THE BOARD (nothing to wire)</text>
+<text x="70" y="860" font-size="14" fill="#1c2530" text-anchor="start" font-weight="bold">Display, ILI9341</text>
+<text x="250" y="860" font-size="14" fill="#1c2530" text-anchor="start">SCK IO14, MOSI IO13, MISO IO12, CS IO15, DC IO2, backlight IO21</text>
+<text x="70" y="892" font-size="14" fill="#1c2530" text-anchor="start" font-weight="bold">Touch, XPT2046</text>
+<text x="250" y="892" font-size="14" fill="#1c2530" text-anchor="start">CLK IO25, MOSI IO32, MISO IO39, CS IO33</text>
+<text x="70" y="924" font-size="14" fill="#1c2530" text-anchor="start" font-weight="bold">RGB LED on the back</text>
+<text x="250" y="924" font-size="14" fill="#1c2530" text-anchor="start">red IO4, green IO16, blue IO17 (lit when LOW)</text>
+<text x="70" y="956" font-size="14" fill="#1c2530" text-anchor="start" font-weight="bold">Speaker amplifier</text>
+<text x="250" y="956" font-size="14" fill="#1c2530" text-anchor="start">IO26, to connector P4 (SPEAK)</text>
+<text x="70" y="988" font-size="14" fill="#1c2530" text-anchor="start" font-weight="bold">BOOT button</text>
+<text x="250" y="988" font-size="14" fill="#1c2530" text-anchor="start">IO0 to GND</text>
+<text x="70" y="1020" font-size="14" fill="#1c2530" text-anchor="start" font-weight="bold">USB serial</text>
+<text x="250" y="1020" font-size="14" fill="#1c2530" text-anchor="start">TX IO1, RX IO3 (also on P1), 115200 baud</text>
+<text x="860" y="860" font-size="15" fill="#d02020" text-anchor="start" font-weight="bold">Before you connect power</text>
+<text x="860" y="890" font-size="14" fill="#1c2530" text-anchor="start">Exactly 5 V into VIN: not 9 V or 12 V, and never into the 3V3 pin.</text>
+<text x="860" y="916" font-size="14" fill="#1c2530" text-anchor="start">Unplug the 5 V supply before plugging in USB to flash the board.</text>
+<text x="860" y="942" font-size="14" fill="#1c2530" text-anchor="start">Every GND is the same net: supply, board, radar and battery.</text>
+<text x="860" y="968" font-size="14" fill="#1c2530" text-anchor="start">The radar&#x27;s RX and TX cross over: its TX goes to IO27, its RX to IO22.</text>
+</svg>

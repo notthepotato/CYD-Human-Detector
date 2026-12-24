@@ -493,7 +493,7 @@ void handleStatus() {
   j.str("version", FW_VERSION);
   j.str("built", kFirmwareTag.built);
   j.str("board", FW_BOARD);
-  j.num("uptime", s.uptimeMs / 1000);
+  j.num("uptime", s.uptimeS);
   j.num("heap", s.freeHeap / 1024);
   char t[24];
   timeText(t, sizeof(t));
@@ -561,7 +561,7 @@ void handleStatus() {
     o += '{';
     Json h(o);
     h.str("time", v.time);
-    h.num("ago", s.uptimeMs / 1000 > v.startS ? s.uptimeMs / 1000 - v.startS : 0);
+    h.num("ago", s.uptimeS > v.startS ? s.uptimeS - v.startS : 0);
     h.num("duration", v.durationS);
     h.num("closest", v.closestCm);
     h.num("people", v.mostPeople);

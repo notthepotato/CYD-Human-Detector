@@ -69,12 +69,12 @@ void VisitHistory::update(uint32_t nowS, uint16_t distanceCm, uint8_t people) {
   if (people > v.mostPeople) v.mostPeople = people;
 }
 
-void VisitHistory::left(uint32_t nowS) {
+void VisitHistory::left(uint32_t durationS) {
   if (count_ == 0) return;
   Visit& v = visits_[(next_ + kSize - 1) % kSize];
   if (!v.ongoing) return;
   v.ongoing = false;
-  v.durationS = nowS - v.startS;
+  v.durationS = durationS;
 }
 
 const Visit& VisitHistory::at(int newestFirst) const {

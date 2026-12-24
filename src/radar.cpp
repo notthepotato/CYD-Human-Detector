@@ -56,6 +56,7 @@ void watchLink(uint32_t nowMs) {
       Serial.printf("Radar LOST (%lu times now): no reports for %.1f s. Reports so far %lu, bad frames %lu\n",
                     (unsigned long)gDrops, (nowMs - gLastFrameMs) / 1000.0, (unsigned long)gFrames,
                     (unsigned long)badFrames());
+      gLastFrameMs = 0;  // or after 25 days without a radar the clock's wrap would make it look connected
     }
     gWasConnected = c;
     gLinkChangeMs = nowMs;

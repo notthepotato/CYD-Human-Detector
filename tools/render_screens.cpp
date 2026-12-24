@@ -70,7 +70,7 @@ struct Scene {
 
   Scene() {
     ui.begin(&settings);
-    status.version = "2.4.1";
+    status.version = "2.4.2";
     status.built = "2026-12-23 21:05 UTC";
     status.radar.settings = &settings;
     status.radar.radarConnected = true;
@@ -115,7 +115,7 @@ struct Scene {
       }
       auto ev = presence.update(nearest > 0, nearest, nowMs, settings.clearSeconds * 1000);
       if (ev == PresenceTracker::Event::Arrived) history.arrived(nowMs / 1000, "", nearest, (uint8_t)count);
-      if (ev == PresenceTracker::Event::Left) history.left(nowMs / 1000);
+      if (ev == PresenceTracker::Event::Left) history.left((presence.lastSeenMs() - presence.visitStartMs()) / 1000);
       status.radar.present = presence.present();
       status.radar.visits = presence.visits();
       status.radar.visitSeconds = presence.present() ? (nowMs - presence.visitStartMs()) / 1000 : 0;
@@ -285,7 +285,7 @@ int main(int argc, char** argv) {
 
     s.status.sdCard = true;
     s.status.sdUpdateFound = true;
-    snprintf(s.status.sdUpdateVersion, sizeof(s.status.sdUpdateVersion), "2.4.1");
+    snprintf(s.status.sdUpdateVersion, sizeof(s.status.sdUpdateVersion), "2.4.2");
     s.ui.openPage(ui::Ui::Page::Updates);
     s.shot("settings-updates");
 
@@ -305,7 +305,7 @@ int main(int argc, char** argv) {
     for (int i = 0; i < 4; i++) {
       h.arrived(1000 + i * 600, times[i], (uint16_t)(150 + i * 60), 1);
       h.update(1000 + i * 600 + 42 + i * 30, (uint16_t)(120 + i * 50), (uint8_t)(1 + i % 2));
-      if (i < 3) h.left(1000 + i * 600 + 42 + i * 30);
+      if (i < 3) h.left(42 + i * 30);
     }
     s.status.uptimeS = 3000;
     s.ui.openPage(ui::Ui::Page::Activity);
@@ -354,7 +354,7 @@ int main(int argc, char** argv) {
         {"Wi-Fi: joining Home...", view::Tone::Dim},
         {"Updated from 2.0.0", view::Tone::Good},
     };
-    view::drawSplash(gCanvas, "2.4.1", lines, 3);
+    view::drawSplash(gCanvas, "2.4.2", lines, 3);
     save("splash");
   }
   printf("done\n");

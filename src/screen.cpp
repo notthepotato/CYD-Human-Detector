@@ -6,6 +6,7 @@
 #include <SPI.h>
 #include <math.h>
 
+#include "changed_areas.h"
 #include "pins.h"
 #include "radar_view.h"
 
@@ -17,27 +18,18 @@ Adafruit_ILI9341 tft(&gTftSpi, Pin::TftDc, Pin::TftCs, -1);
 
 Canvas8 gCanvas;
 bool gCanvasOk = false;
-uint32_t gRowHash[Canvas8::H];  // what each row looked like when it was last sent
+ChangedAreas<Canvas8::W, Canvas8::H> gChanged;
 uint16_t gLine[Canvas8::W];
 constexpr uint32_t kFrameMs = 33;
 uint32_t gLastFrameMs = 0;
 
-uint32_t hashRow(const uint8_t* p) {
-  uint32_t h = 2166136261u;  // FNV-1a
-  for (int i = 0; i < Canvas8::W; i++) {
-    h ^= p[i];
-    h *= 16777619u;
-  }
-  return h;
-}
-
-void sendRows(int y, int count) {
+void sendRect(int x, int y, int w, int h) {
   const uint16_t* palette = view::palette565();
-  tft.setAddrWindow(0, y, Canvas8::W, count);
-  for (int i = 0; i < count; i++) {
-    const uint8_t* src = gCanvas.row(y + i);
-    for (int x = 0; x < Canvas8::W; x++) gLine[x] = palette[src[x]];
-    tft.writePixels(gLine, Canvas8::W);
+  tft.setAddrWindow(x, y, w, h);
+  for (int i = 0; i < h; i++) {
+    const uint8_t* src = gCanvas.row(y + i) + x;
+    for (int k = 0; k < w; k++) gLine[k] = palette[src[k]];
+    tft.writePixels(gLine, w);
   }
 }
 
@@ -95,20 +87,7 @@ bool frameDue(uint32_t nowMs) {
 void present(bool everything) {
   if (!gCanvasOk) return;
   tft.startWrite();
-  int runStart = -1;
-  for (int y = 0; y <= Canvas8::H; y++) {
-    bool changed = false;
-    if (y < Canvas8::H) {
-      uint32_t h = hashRow(gCanvas.row(y));
-      changed = everything || h != gRowHash[y];
-      gRowHash[y] = h;
-    }
-    if (changed && runStart < 0) runStart = y;
-    if (!changed && runStart >= 0) {
-      sendRows(runStart, y - runStart);
-      runStart = -1;
-    }
-  }
+  gChanged.update(everything, [](int y) { return gCanvas.row(y); }, sendRect);
   tft.endWrite();
 }
 
