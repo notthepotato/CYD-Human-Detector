@@ -21,12 +21,14 @@ namespace HeartbeatFlasher
         /// <summary>
         /// The same without the window:
         ///   Heartbeat-Flasher.exe --port COM5 [--erase] [--log FILE]
+        ///       [--battery leave|none|pack|cell|custom:FULL,EMPTY,R1,R2]   (volts, volts, kOhm, kOhm)
         /// For the tests: --emulated (see Flasher.cs), --folder (where downloads are kept).
         /// </summary>
         static int Automatic(Queue<string> left)
         {
             string log = null, port = null;
             bool erase = false;
+            var battery = Battery.Leave;
             var flasher = new Flasher();
             Action<string> say = line => { if (log != null) lock (flasher) File.AppendAllText(log, line + "\r\n"); };
             try
@@ -36,6 +38,7 @@ namespace HeartbeatFlasher
                     {
                         case "--port": port = left.Dequeue(); break;
                         case "--erase": erase = true; break;
+                        case "--battery": battery = Battery.Parse(left.Dequeue()); break;
                         case "--log": log = left.Dequeue(); break;
                         case "--emulated": flasher.Emulated = true; break;
                         case "--folder": Downloads.Folder = left.Dequeue(); break;
@@ -46,7 +49,7 @@ namespace HeartbeatFlasher
                 flasher.Log = say;
                 var firmware = Firmware.Newest(null);
                 say("firmware " + firmware.Version + ", built " + firmware.Built + (firmware.Offline ? ", from an earlier download" : ""));
-                flasher.Install(firmware, port, !erase);
+                flasher.Install(firmware, port, !erase, battery);
                 say("installed");
                 return 0;
             }

@@ -48,14 +48,29 @@ namespace HeartbeatFlasher
         public List<Piece> Pieces(bool keepSettings)
         {
             if (!keepSettings) return new List<Piece> { new Piece { Address = 0, Length = Data.Length } };
-            for (int at = 0x8000; Data[at] == 0xAA && Data[at + 1] == 0x50; at += 32)      // the partition table
-            {
-                if (Text(at + 12, 16) != "nvs") continue;
-                int start = BitConverter.ToInt32(Data, at + 4), end = start + BitConverter.ToInt32(Data, at + 8);
-                if (start <= at || end > AppStart) break;
+            var nvs = Partition("nvs");
+            int start = nvs.Address, end = nvs.Address + nvs.Length;
+            if (start > 0x8000 && end <= AppStart)
                 return new List<Piece> { new Piece { Address = 0, Length = start }, new Piece { Address = end, Length = Data.Length - end } };
-            }
             throw new Problem("This firmware's layout isn't the expected one, so the settings can't be kept. Tick \"Erase everything\" to install it anyway.");
+        }
+
+        /// <summary>From the partition table; Length 0 if it isn't there.</summary>
+        Piece Partition(string name)
+        {
+            for (int at = 0x8000; Data[at] == 0xAA && Data[at + 1] == 0x50; at += 32)
+                if (Text(at + 12, 16) == name)
+                    return new Piece { Address = BitConverter.ToInt32(Data, at + 4), Length = BitConverter.ToInt32(Data, at + 8) };
+            return new Piece();
+        }
+
+        /// <summary>Where the battery's settings go for the first start.</summary>
+        public int NoteAddress()
+        {
+            var p = Partition("spiffs");
+            if (System.Version.Parse(Version) < new System.Version(2, 11) || p.Length < 4096 || p.Address < Data.Length)
+                throw new Problem("Firmware " + Version + " can't be given a battery from here. Choose \"" + Battery.Leave.Name + "\", and set it on the sensor: Settings, Battery.");
+            return p.Address;
         }
 
         public static Firmware Newest(Action<int> percent)
