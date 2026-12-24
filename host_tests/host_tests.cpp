@@ -19,6 +19,7 @@
 #include "detector.h"
 #include "field_cal.h"
 #include "firmware_image.h"
+#include "mqtt.h"
 #include "settings.h"
 #include "tracker.h"
 #include "tracking_protocol.h"
@@ -1047,6 +1048,7 @@ static void testFieldCalibration() {
     Settings big;
     memset(big.wifiSsid, 'S', 32), memset(big.wifiPassword, 'P', 63), memset(big.hotspotPassword, 'H', 16);
     memset(big.webPassword, 'W', 32), memset(big.hostname, 'h', 24), memset(big.timezone, 'T', 47);
+    memset(big.mqttHost, 'm', 48), memset(big.mqttUser, '"', 32), memset(big.mqttPassword, '\\', 64), big.mqttPort = 65535;
     big.fieldMap.set(5);
     for (Zone& z : big.zones) z = {ZoneType::Ignore, -800, 100, -100, 800};
     static char text[8192];
@@ -1055,6 +1057,73 @@ static void testFieldCalibration() {
   }
   Settings m;
   CHECK(line("field_map = 12", m) == ConfigLine::Error && line("field_map = off", m) == ConfigLine::Applied);
+}
+
+static void testMqtt() {
+  uint8_t p[900];
+  {  // byte for byte what the MQTT 3.1.1 standard says
+    size_t n = mqtt::connectPacket(p, sizeof(p), "id", "me", "pw", "t", "off", 30);
+    const uint8_t want[] = {0x10, 30, 0, 4, 'M', 'Q', 'T', 'T', 4, 0xE6, 0, 30, 0, 2, 'i', 'd', 0, 1, 't',
+                            0, 3, 'o', 'f', 'f', 0, 2, 'm', 'e', 0, 2, 'p', 'w'};
+    CHECK(n == sizeof(want) && memcmp(p, want, sizeof(want)) == 0);
+    // No user name: no login at all, since a password on its own isn't allowed.
+    CHECK(mqtt::connectPacket(p, sizeof(p), "id", "", "pw", "t", "off", 30) == n - 8 && p[9] == 0x26);
+    CHECK(mqtt::connectPacket(p, n - 1, "id", "me", "pw", "t", "off", 30) == 0);
+  }
+  {  // a length over 127 takes two bytes
+    char text[301];
+    memset(text, 'x', 300), text[300] = 0;
+    CHECK(mqtt::publishPacket(p, sizeof(p), "ab", text, true) == 1 + 2 + 2 + 2 + 300);
+    CHECK(p[0] == 0x31 && p[1] == (304 % 128 | 0x80) && p[2] == 304 / 128);
+    CHECK(mqtt::publishPacket(p, 306, "ab", text, true) == 0);
+  }
+  {
+    mqtt::Parser parser;
+    CHECK(!parser.feed(0x20) && !parser.feed(2) && !parser.feed(0) && parser.feed(5));
+    CHECK(parser.type() == mqtt::kConnAck && parser.body(1) == 5);
+    CHECK(!parser.feed(0xD0) && parser.feed(0) && parser.type() == mqtt::kPingResp);
+    CHECK(!parser.feed(0x30) && !parser.feed(0x80) && !parser.feed(1));  // 128 bytes of something else
+    for (int i = 0; i < 127; i++) CHECK(!parser.feed('x'));
+    CHECK(parser.feed('x') && !parser.broken());
+    parser.feed(0x20);
+    for (int i = 0; i < 4; i++) parser.feed(0xFF);
+    CHECK(parser.broken());
+  }
+  {
+    mqtt::Report a, b;
+    a.radarOk = b.radarOk = true;
+    CHECK(!mqtt::worthSending(a, b, 59999) && mqtt::worthSending(a, b, 60000));
+    b.nearestCm = 250, b.people = 1;
+    CHECK(!mqtt::worthSending(a, b, 500) && mqtt::worthSending(a, b, 1000));
+    b.present = true;
+    CHECK(mqtt::worthSending(a, b, 0));
+    a = b, b.nearestCm = 255;
+    CHECK(!mqtt::worthSending(a, b, 5000));
+    b.nearestCm = 260;
+    CHECK(mqtt::worthSending(a, b, 5000));
+    char json[160];
+    b.visits = 3, b.batteryOn = b.batteryValid = true, b.batteryPercent = 74;
+    mqtt::stateJson(b, json, sizeof(json));
+    CHECK(!strcmp(json, "{\"present\":\"ON\",\"people\":1,\"nearest_cm\":260,\"visits\":3,\"radar\":\"ON\",\"battery\":74}"));
+    b.radarOk = false;  // nobody knows, which isn't the same as nobody
+    mqtt::stateJson(b, json, sizeof(json));
+    CHECK(strstr(json, "\"present\":null,\"people\":null,\"nearest_cm\":null"));
+  }
+  for (int i = 0; i < mqtt::kEntities; i++) {  // the longest name fits the board's buffers
+    char topic[96], payload[720];
+    CHECK(mqtt::discovery(i, "aabbccddeeff", "nnnnnnnnnnnnnnnnnnnnnnnn", "10.10.10", true, topic, sizeof(topic), payload, sizeof(payload)));
+    CHECK(mqtt::publishPacket(p, sizeof(p), topic, payload, true) > 0);
+    CHECK(mqtt::discovery(i, "aabbccddeeff", "n", "1.0.0", false, topic, sizeof(topic), payload, sizeof(payload)));
+    CHECK((payload[0] == 0) == (i == 5));  // no battery gauge: no battery
+  }
+  Settings s;
+  CHECK(line("mqtt_host = homeassistant.local", s) == ConfigLine::Applied && line("mqtt = on", s) == ConfigLine::Applied);
+  CHECK(line("mqtt_host = http://x", s) == ConfigLine::Error && line("mqtt_host = x:1883", s) == ConfigLine::Error);
+  CHECK(line("mqtt_port = 0", s) == ConfigLine::Error && line("mqtt_port = 8883", s) == ConfigLine::Applied);
+  CHECK(line("mqtt_password = \"a#\\\"b\"", s) == ConfigLine::Applied && !strcmp(s.mqttPassword, "a#\"b"));
+  static char text[8192];
+  formatSettings(s, kFormatComments, text, sizeof(text));
+  CHECK(!strstr(text, "a#") && strstr(text, "mqtt_host = homeassistant.local\n"));
 }
 
 static void testFilterLevels() {
@@ -1205,6 +1274,7 @@ static void testJunk() {
 
 int main() {
   testJunk();
+  testMqtt();
   testFilterLevels();
   testFieldCalibration();
   testDistance();

@@ -21,7 +21,9 @@
 #include "calibration.h"
 #include "detector.h"
 #include "field_cal.h"
+#include "freeze_guard.h"
 #include "firmware_image.h"
+#include "mqtt_link.h"
 #include "net.h"
 #include "ota.h"
 #include "outputs.h"
@@ -144,6 +146,7 @@ void applySettings() {
       strcmp(a.webPassword, b.webPassword) || strcmp(a.timezone, b.timezone)) {
     net::configure(b);
   }
+  mqtt_link::configure(b);
   gTrackerCfg = trackerConfigFrom(b);
   gApplied = gSettings;
   gSettingsDirty = false;
@@ -194,6 +197,7 @@ void installFromSd() {
   bool read = storage::streamFile(
       gSdUpdate.path, [](const uint8_t* d, size_t n, void* c) { return static_cast<Ctx*>(c)->fs->write(d, n); }, &ctx,
       [](int percent, void* c) {
+        freeze_guard::alive();
         if (percent % 2 == 0) showMessage("Installing update", static_cast<Ctx*>(c)->line, "Don't unplug it", percent);
       });
   bool ok = read && fs.finish();
@@ -464,6 +468,9 @@ void handleSerial() {
       gSlowestLoopMs = 0;
     } else if (!strcmp(text, "restart")) {
       restartNow("Restart");
+    } else if (!strcmp(text, "freeze")) {  // to test that it recovers by itself
+      Serial.println("Freezing");
+      for (;;) delay(1000);
     } else {
       char why[80] = "";
       ConfigLine r = applyConfigLine(text, gSettings, why, sizeof(why));
@@ -699,7 +706,19 @@ void publish(uint32_t now) {
   s.freeHeap = ESP.getFreeHeap();
   s.settings = gSettings;
   s.history = gHistory;
+  s.startReason = freeze_guard::startReason();
   net::publish(s);
+
+  mqtt::Report r;
+  r.radarOk = s.radarConnected;
+  r.present = s.present;
+  r.people = (uint8_t)s.peopleCount;
+  r.nearestCm = s.nearestCm;
+  r.visits = s.visits;
+  r.batteryOn = gSettings.battery;
+  r.batteryValid = s.batteryValid;
+  r.batteryPercent = s.batteryPercent;
+  mqtt_link::publish(r);
 }
 
 void render(uint32_t now) {
@@ -731,7 +750,8 @@ void setup() {
   gBootMs = millis();
   pinMode(Pin::BootButton, INPUT_PULLUP);
   outputs::begin(gSettings);
-  Serial.printf("\nHuman Detector %s (built %s)\n", FW_VERSION, kFirmwareTag.built);
+  freeze_guard::begin();
+  Serial.printf("\nHuman Detector %s (built %s). Last start: %s\n", FW_VERSION, kFirmwareTag.built, freeze_guard::startReason());
 
   // Settings: flash first, then config.txt on the SD card if it was edited since.
   gPrefs.begin("detector", false);
@@ -790,8 +810,11 @@ void setup() {
   gBacklight = gSettings.brightness;
 
   // Start-up screen
-  view::SplashLine lines[4];
+  view::SplashLine lines[5];
   int n = 0;
+  if (freeze_guard::startProblem()) {  // more useful than the lines after it: there's room for 5
+    lines[n++] = {freeze_guard::startProblem(), view::Tone::Warning};
+  }
   if (sd == storage::Status::Error) {
     lines[n++] = {"SD card error: not logging", view::Tone::Warning};
   } else if (sd == storage::Status::Ready) {
@@ -842,6 +865,7 @@ void setup() {
   touch::begin();
   touch::setCalibration(gCal, gSettings.rotation);
   net::begin(gSettings);
+  mqtt_link::configure(gSettings);
   gUi.begin(&gSettings, &gFieldCal);
   Serial.printf("Ready. Alert %u cm, clear after %u s, Wi-Fi %s\n", gSettings.alertCm, gSettings.clearSeconds,
                 gSettings.wifiMode == WifiMode::Off ? "off" : (gSettings.wifiMode == WifiMode::Home ? "home" : "hotspot"));
@@ -864,6 +888,7 @@ void setup() {
 
 void loop() {
   uint32_t now = millis();
+  freeze_guard::alive();
   radar::poll(now);
   handleRadar(now);
   if (gFieldCal.active()) gFieldCal.tick(now, gSettings, radar::connected(now), ESP.getFreeHeap() > 36000);

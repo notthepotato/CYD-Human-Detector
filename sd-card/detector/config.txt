@@ -126,6 +126,15 @@ hostname = humandetector
 # australia-east, utc, or a POSIX TZ string.
 timezone = pacific
 
+# ---------------------------------------------------------------- Home Assistant
+
+# Report to an MQTT broker over home Wi-Fi (on / off): its address, port and login.
+# To set the password here, add mqtt_password = ... (removed once it's saved).
+mqtt = off
+mqtt_host = ""
+mqtt_port = 1883
+mqtt_user = ""
+
 # ---------------------------------------------------------------- battery
 
 # Show the battery level, measured through a voltage divider into IO35 (on / off).

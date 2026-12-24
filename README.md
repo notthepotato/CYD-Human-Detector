@@ -10,6 +10,7 @@ A standalone people detector built from two cheap parts: the **ESP32-2432S028R "
 - **Zones.** Draw up to 4 areas on the screen or in the web app: **ignore** a fan or a window, or **alert** only for a doorway.
 - **Settings on the touch screen**, and a **web app** on your phone over its own Wi-Fi hotspot or your home network, with a live radar view.
 - **Updates without a cable:** upload a new version from the web app, or drop a `.bin` on the SD card. A bad update rolls itself back.
+- **Home Assistant** support over MQTT. ([How](#home-assistant))
 - Beeps and lights the LED when someone arrives, logs every visit to the SD card (with real times on home Wi-Fi), optional battery gauge, three color themes.
 
 | **Three people, one in the alert distance** | **Tap a person: what is it?** |
@@ -199,11 +200,20 @@ On home Wi-Fi the detector sets its clock from the internet, so the log and the 
 
 **Web app password:** none by default: anyone on your Wi-Fi (or with the hotspot password) can open it. Set one in Settings › Network; the browser then asks for it (user name **admin**).
 
+## Home Assistant
+
+The detector can report to an MQTT broker over home Wi-Fi, and then shows up in [Home Assistant](https://www.home-assistant.io/) by itself: **Someone here**, **People**, **Nearest person** (cm), **Visits**, **Radar** and **Battery** (with the gauge on). Use them to turn on lights, send a notification, and so on.
+
+1. In Home Assistant, set up a broker and the [MQTT integration](https://www.home-assistant.io/integrations/mqtt/), and make a login for the detector.
+2. In the detector's web app, **Settings › Home Assistant (MQTT)**: fill in the broker's address (a name or an IP address, no `http://`), user name and password, then turn it on. Under the settings it says **Connected**, or what's wrong.
+
+It's off by default, and only sends: nothing can be controlled through it. The connection isn't encrypted, so keep the broker on your own network, and don't reuse a password that matters. Without Home Assistant, any MQTT program can read `human-detector/<id>/state` (JSON) and `human-detector/<id>/status` (`online` / `offline`).
+
 ## SD card
 
 Optional (FAT32). The board uses a `detector` folder:
 
-- **`config.txt`:** every setting, each explained. It always matches the detector: changes made on the screen or in the web app are written back to it. To change something on a computer: edit it, put the card back, restart the board; on start-up it notices the file changed and loads it. A line with a mistake is reported on the start-up screen (with its line number and what's wrong) and the file is left as you wrote it. Passwords are never written to it, but you can add `wifi_password = …`, `hotspot_password = …` or `web_password = …` lines to set them; they're removed once saved. [`sd-card/detector/config.txt`](sd-card/detector/config.txt) is a copy with the defaults.
+- **`config.txt`:** every setting, each explained. It always matches the detector: changes made on the screen or in the web app are written back to it. To change something on a computer: edit it, put the card back, restart the board; on start-up it notices the file changed and loads it. A line with a mistake is reported on the start-up screen (with its line number and what's wrong) and the file is left as you wrote it. Passwords are never written to it, but you can add `wifi_password = …`, `hotspot_password = …` `web_password = …` or `mqtt_password = …` lines to set them; they're removed once saved. [`sd-card/detector/config.txt`](sd-card/detector/config.txt) is a copy with the defaults.
 - **`log.csv`:** a row per arrival and departure: `time` (when the clock is set), `uptime_s`, `event`, `people`, `distance_cm`, `closest_cm`, `duration_s` and the alert `zone`. Opens in Excel. At 4 MB it becomes `log-old.csv`. If the card is taken out while it's running and put back, logging picks up again by itself within a minute or so. (A log from version 1.x, with different columns, is renamed `log-old.csv` the first time.)
 - **Firmware updates:** a `.bin` in the top folder or `detector/` (see [Installing](#after-that-over-wi-fi-or-the-sd-card)).
 
@@ -230,6 +240,8 @@ Two equal resistors halve the voltage (a full cell's 4.2 V becomes 2.1 V, safe f
 |---|---|
 | **NO RADAR** | Swap the TX/RX wires. Check VCC goes to VIN on P1 (5 V) and both GNDs are connected. |
 | Flips between **NO RADAR** and the radar | The radar keeps going quiet; the box counts how often ("Lost 12x"). Look for a loose wire, or weak power: try another USB cable or charger (the RD-03D draws bursts of over 200 mA). **Settings › System** shows the link's health. |
+| It says **Power dipped** when it starts | The supply couldn't keep up: use a better cable and a 5 V supply rated 1 A or more. |
+| It says it **froze** or **crashed** and restarted | It recovered by itself. If it keeps happening, open an issue with what it was doing and the text from the USB console. |
 | Only ever one dot, even with several people | The board's request for 3-person tracking didn't reach the radar: check the radar's RX wire (to IO22), then unplug and replug the board. |
 | The distance is wrong | Do the [distance check](#distance-check). |
 | People show up on the wrong side | **Swap left/right** in Detection. |
@@ -253,6 +265,8 @@ Two equal resistors halve the voltage (a full cell's 4.2 V becomes 2.1 V, safe f
 | `src/ui.cpp` | Touch UI: settings pages, zone editor, calibration, dialogs (tested with simulated taps) |
 | `src/radar_view.cpp`, `src/canvas8.cpp`, `src/screen.cpp` | The radar screen, the in-memory image it's drawn into, sending what changed to the display |
 | `src/net.cpp` | Wi-Fi, hotspot and sign-in page, the web server and its API, live view, firmware upload |
+| `src/mqtt.cpp`, `src/mqtt_link.cpp` | Home Assistant: the MQTT messages (unit-tested), and the task that keeps the connection |
+| `src/freeze_guard.cpp` | Restarts the board if the main loop stops for 45 s, and remembers why it last started |
 | `src/firmware_image.cpp`, `src/ota.cpp`, `src/firmware_tag.cpp` | Checking and installing firmware files; the tag every build carries; rollback |
 | `src/storage.cpp`, `src/touch.cpp`, `src/outputs.cpp`, `src/radar.cpp` | SD card, touch panel, LED/speaker/battery, radar serial link |
 | `tools/device_sim/` | Runs the firmware's own `src/net.cpp` and web server on a computer, with a pretend radio, for the tests below |
@@ -262,22 +276,28 @@ Two equal resistors halve the voltage (a full cell's 4.2 V becomes 2.1 V, safe f
 
 ```
 # logic: tracker, settings, firmware checks, calibration (any C++17 compiler)
-g++ -std=c++17 -Iinclude host_tests/host_tests.cpp src/tracking_protocol.cpp src/tracker.cpp src/settings.cpp src/detector.cpp src/firmware_image.cpp src/calibration.cpp src/field_cal.cpp -o host_tests/run && host_tests/run
+g++ -std=c++17 -Iinclude host_tests/host_tests.cpp src/tracking_protocol.cpp src/tracker.cpp src/settings.cpp src/detector.cpp src/firmware_image.cpp src/calibration.cpp src/field_cal.cpp src/mqtt.cpp -o host_tests/run && host_tests/run
 # the touch UI, driven by simulated taps (needs the Adafruit GFX fonts: build once first)
 g++ -std=c++17 -DPROGMEM= -Iinclude -Itools/host_stubs -I".pio/libdeps/cyd/Adafruit GFX Library" host_tests/ui_tests.cpp src/ui.cpp src/radar_view.cpp src/canvas8.cpp src/settings.cpp src/tracker.cpp src/detector.cpp src/calibration.cpp src/field_cal.cpp -o host_tests/ui_run && host_tests/ui_run
 # the SD card code, with a pretend card that gets pulled out or loses power at every step
 g++ -std=c++17 -Iinclude -Itools/host_stubs/sd host_tests/storage_tests.cpp src/storage.cpp src/firmware_image.cpp src/detector.cpp -o host_tests/storage_run && host_tests/storage_run
 # the Wi-Fi and web server code (needs a build first, for the Arduino libraries)
 python3 tools/device_test.py
+# Home Assistant, against a real broker (needs mosquitto and mosquitto-clients)
+python3 tools/mqtt_test.py
 ```
 
-- **USB console** (Serial Monitor, 115200 baud): type any `config.txt` line, such as `filter = max`, to change a setting; `show` lists them, `status` says how it's doing (memory, radar link, SD card), `restart` restarts.
+- **USB console** (Serial Monitor, 115200 baud): type any `config.txt` line, such as `filter = max`, to change a setting; `show` lists them, `status` says how it's doing (memory, radar link, SD card), `restart` restarts, `freeze` stops the main loop to check that it recovers.
 - `tools/qemu_smoke.py`: boots the real firmware in Espressif's QEMU, feeds it RD-03D frames of a person walking in and out, and checks the arrival, departure and radar-lost handling, then changes settings, cuts the power and checks they're all still there.
 - `tools/mock_server.py`: a fake detector for working on the web app (`python3 tools/mock_server.py`, then http://localhost:8080). `tools/web_test.py` drives it in a browser; with `--device`, against the firmware's own web server.
 - `tools/qemu_soak.py`: runs the firmware for as long as you like with three restless people, a bad radar cable and settings that keep changing, and watches its memory.
 - `tools/render_screens.py`: renders `docs/images/` from the firmware's drawing code. `tools/draw_schematic.py` draws the wiring schematic, with the pin numbers from `include/pins.h`.
 
 **Releasing:** bump `FW_VERSION` in `include/firmware_image.h`, copy the two new `.bin` files into `prebuilt/`, push, then push a tag `v<version>` (or create a release with that tag on GitHub): GitHub Actions builds both `.bin` files and attaches them to the release.
+
+## Selling it
+
+[docs/PRODUCT.md](docs/PRODUCT.md): what's still needed first, from radio approval to licences.
 
 ## License
 

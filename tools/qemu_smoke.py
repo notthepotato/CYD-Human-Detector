@@ -184,6 +184,13 @@ def main():
     print("Settings after a power cut: %d of %d kept" % (
         sum("%s = %s" % kv in kept.replace("\r", "") for kv in CHANGED.items()), len(CHANGED)))
 
+    # A main loop that stops for good: the board restarts by itself, and says so.
+    froze = console(qemu, image, ["freeze"], 75)
+    if "froze, restarted by itself" not in froze or "Ready." not in froze.split("Freezing")[-1]:
+        problems.append("didn't recover from a freeze:\n" + froze[-600:])
+    else:
+        print("Recovered from a freeze")
+
     if problems:
         print("QEMU smoke test FAILED:\n  " + "\n  ".join(problems))
         sys.exit(1)

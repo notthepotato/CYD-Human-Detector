@@ -19,7 +19,7 @@ jobs:
         run: |
           g++ -std=c++17 -Wall -Wextra -Werror -fsanitize=address,undefined -Iinclude \
             host_tests/host_tests.cpp src/tracking_protocol.cpp src/tracker.cpp src/settings.cpp \
-            src/detector.cpp src/firmware_image.cpp src/calibration.cpp src/field_cal.cpp -o host_tests/run
+            src/detector.cpp src/firmware_image.cpp src/calibration.cpp src/field_cal.cpp src/mqtt.cpp -o host_tests/run
           host_tests/run
       - name: Touch UI tests
         run: |
@@ -67,6 +67,11 @@ jobs:
           ls -l dist
       - name: Wi-Fi and web server tests (the firmware's own code, on this computer)
         run: python3 tools/device_test.py
+      - name: Home Assistant (MQTT) tests, against a real broker
+        run: |
+          sudo apt-get update -q > /dev/null
+          sudo apt-get install -y -q mosquitto mosquitto-clients > /dev/null
+          python3 tools/mqtt_test.py
       - name: Web app in a browser, against the firmware's own web server
         run: |
           pip install -q playwright

@@ -105,6 +105,13 @@ struct Settings {
   char webPassword[33] = "";      // empty = no password for the web app
   char timezone[48] = "PST8PDT,M3.2.0,M11.1.0";
 
+  // MQTT (Home Assistant)
+  bool mqtt = false;
+  char mqttHost[49] = "";
+  uint16_t mqttPort = 1883;
+  char mqttUser[33] = "";
+  char mqttPassword[65] = "";
+
   // Battery (a voltage divider into IO35)
   bool battery = false;
   uint16_t batteryDivider = 200;  // (R1 + R2) / R2 x 100

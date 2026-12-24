@@ -34,7 +34,7 @@ def main():
     take(IDF, ["http_parser/include/http_parser.h"] if os.path.exists(os.path.join(IDF, "http_parser/include/http_parser.h"))
          else [os.path.relpath(p, IDF) for p in glob.glob(os.path.join(IDF, "**", "http_parser.h"), recursive=True)[:1]])
     sources = [os.path.join(HERE, "device_sim.cpp"), os.path.join(HERE, "shim", "IPAddress_sim.cpp")]
-    sources += [os.path.join(ROOT, "src", n) for n in ("net.cpp", "settings.cpp", "tracker.cpp", "detector.cpp", "firmware_image.cpp",
+    sources += [os.path.join(ROOT, "src", n) for n in ("net.cpp", "mqtt.cpp", "mqtt_link.cpp", "settings.cpp", "tracker.cpp", "detector.cpp", "firmware_image.cpp",
                                                        "calibration.cpp")]
     sources += take(core, ["WString.cpp", "Print.cpp", "Stream.cpp", "base64.cpp", "HEXBuilder.cpp"])
     sources += take(network, ["NetworkClient.cpp", "NetworkServer.cpp"])

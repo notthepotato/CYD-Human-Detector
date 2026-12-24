@@ -4,7 +4,7 @@
 //
 //   python3 tools/device_sim/build.py && /tmp/device_sim 8080     then http://localhost:8080
 //
-// Commands on stdin, for tests: "stations N" (phones on the hotspot), "home up|down", "ap" (prints how
+// Commands on stdin, for tests: "stations N" (phones on the hotspot), "home up|down", "radar on|off", "ap" (prints how
 // often the hotspot went off), "settings", "quit".
 #include <pthread.h>
 #include <signal.h>
@@ -24,6 +24,7 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/queue.h"
 #include "firmware_image.h"
+#include "mqtt_link.h"
 #include "net.h"
 #include "ota.h"
 #include "storage.h"
@@ -49,9 +50,16 @@ SimWifi WiFi;
 
 int xTaskCreatePinnedToCore(TaskFunction_t f, const char*, uint32_t, void* arg, int, void*, int) {
   pthread_t t;
-  static TaskFunction_t fn;
-  fn = f;
-  return pthread_create(&t, nullptr, [](void* a) -> void* { fn(a); return nullptr; }, arg) == 0;
+  struct Start {
+    TaskFunction_t f;
+    void* arg;
+  };
+  return pthread_create(&t, nullptr, [](void* p) -> void* {
+    Start s = *(Start*)p;
+    delete (Start*)p;
+    s.f(s.arg);
+    return nullptr;
+  }, new Start{f, arg}) == 0;
 }
 
 struct SimQueue {
@@ -166,6 +174,8 @@ int main(int argc, char** argv) {
     gLog += row;
   }
   net::begin(s);
+  mqtt_link::configure(s);
+  bool radarOk = true;
 
   PersonTracker tracker;
   PresenceTracker presence;
@@ -187,6 +197,7 @@ int main(int argc, char** argv) {
         // Like the board: anything about Wi-Fi goes to the network code as soon as it's seen, even
         // between two messages that belong together.
         net::configure(s);
+        mqtt_link::configure(s);
         delay(5);
       } else if (m.command == net::Command::ClearHistory) {
         history = VisitHistory();
@@ -208,7 +219,8 @@ int main(int argc, char** argv) {
       static net::Snapshot snap;
       snap.uptimeMs = now;
       snap.uptimeS = now / 1000;
-      snap.radarConnected = true;
+      snap.radarConnected = radarOk;
+      snap.startReason = "power on";
       snap.radarRate = 10;
       snap.frames = ++frames;
       snap.peopleCount = tracker.people(snap.people, PersonTracker::kMaxPeople);
@@ -234,6 +246,16 @@ int main(int argc, char** argv) {
       snap.settings = s;
       snap.history = history;
       net::publish(snap);
+      mqtt::Report r;
+      r.radarOk = radarOk;
+      r.present = snap.present;
+      r.people = (uint8_t)snap.peopleCount;
+      r.nearestCm = snap.nearestCm;
+      r.visits = snap.visits;
+      r.batteryOn = s.battery;
+      r.batteryValid = snap.batteryValid;
+      r.batteryPercent = snap.batteryPercent;
+      mqtt_link::publish(r);
     }
     int percent;
     static bool wasUpdating = false;
@@ -252,6 +274,8 @@ int main(int argc, char** argv) {
         continue;
       }
       if (command.rfind("stations ", 0) == 0) WiFi.stations = atoi(command.c_str() + 9);
+      if (command == "radar off") radarOk = false;
+      if (command == "radar on") radarOk = true;
       if (command == "home down") WiFi.reachable = false;
       if (command == "home up") WiFi.reachable = true;
       if (command == "ap") printf("ap on=%d stops=%d autoreconnect=%d\n", WiFi.ap, WiFi.apStops, WiFi.autoReconnect);

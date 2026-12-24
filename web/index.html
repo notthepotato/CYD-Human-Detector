@@ -307,6 +307,12 @@ const FORM=[
   ["hostname","Name on the network","text","http://NAME.local"],
   ["timezone","Time zone","tz","For the times in the log"],
   ["web_password","Web app password","pw","User name admin. Empty: no password"]]],
+ ["Home Assistant (MQTT)",[
+  ["mqtt","Report to an MQTT broker","bool","Someone here, how many people, and how near. Needs home Wi-Fi"],
+  ["mqtt_host","Broker address","text","Like homeassistant.local or 192.168.1.20",48],
+  ["mqtt_port","Port","text","Usually 1883",5],
+  ["mqtt_user","User name","text","",32],
+  ["mqtt_password","Password","pw","Sent unencrypted, so give the detector its own login",64]]],
 ];
 function control(f){
   const [k,label,type]=f;const v=S[k];let h="",help="";
@@ -318,8 +324,8 @@ function control(f){
   if(type=="sel"){help=f[4]||"";const names=f[5];return row(`<select data-k="${k}">${f[3].map((o,i)=>`<option value="${o}" ${o==v?"selected":""}>${esc(names?names[i]:o[0].toUpperCase()+o.slice(1))}</option>`).join("")}</select>`)}
   if(type=="dim"){help=f[3];return row(`<select data-k="${k}">${DIM.map(d=>`<option value="${d[0]}" ${d[0]==+v?"selected":""}>${d[1]}</option>`).join("")}</select>`)}
   if(type=="tz"){help=f[3];const list=S.timezones||[];const known=list.includes(v);return row(`<select data-k="${k}">${list.map(z=>`<option ${z==v?"selected":""}>${z}</option>`).join("")}${known?"":`<option selected value="${esc(v)}">${esc(v)}</option>`}</select>`)}
-  if(type=="text"){help=f[3];return row(`<input type="text" data-k="${k}" value="${esc(v||"")}" maxlength="24" autocapitalize="off">`)}
-  if(type=="pw"){help=f[3];return row(`<input type="password" data-k="${k}" placeholder="${S.web_password_set?"(set)":"(none)"}" maxlength="32" autocomplete="new-password">`)}
+  if(type=="text"){help=f[3];return row(`<input type="text" data-k="${k}" value="${esc(v||"")}" maxlength="${f[4]||24}" autocapitalize="off" autocorrect="off" spellcheck="false">`)}
+  if(type=="pw"){help=f[3];return row(`<input type="password" data-k="${k}" placeholder="${S[k+"_set"]?"(set)":"(none)"}" maxlength="${f[4]||32}" autocomplete="new-password">`)}
   if(type=="dist"){help=f[5];const cm=distCm(v),step=feet?1:.5,min=feet?Math.ceil(f[3]/FT):f[3]/100,max=feet?Math.floor(f[4]/FT):f[4]/100,val=feet?Math.round(cm/FT):Math.round(cm/50)/2;
     return row(`<input type="range" data-k="${k}" data-dist min="${min}" max="${max}" step="${step}" value="${val}"><span class="v" data-for="${k}">${val} ${feet?"ft":"m"}</span>`)}
   help=f[5]||"";const step=f[6]||1,unit=f[7]||"";
@@ -328,7 +334,7 @@ function control(f){
 // dragged and close a list that's open.
 function buildForm(force){
   const f=$("#form"),n=document.createElement("div");
-  n.innerHTML=FORM.map(([g,items])=>`<div class="card"><h2>${g}</h2>${items.map(control).join("")}${g=="Alerts & LED"?`<div class="btns"><button class="b" data-act="test_beep">Test beep</button></div>`:""}</div>`).join("");
+  n.innerHTML=FORM.map(([g,items])=>`<div class="card"><h2>${g}</h2>${items.map(control).join("")}${g=="Alerts & LED"?`<div class="btns"><button class="b" data-act="test_beep">Test beep</button></div>`:""}${g.startsWith("Home")?`<p class="muted" id="mqttState"></p>`:""}</div>`).join("");
   const was=f.querySelectorAll(".row"),now=n.querySelectorAll(".row");
   if(was.length!=now.length){f.replaceChildren(...n.children);bindInputs(f)}
   else now.forEach((b,i)=>{const a=was[i],x=a.querySelector("[data-k]"),y=b.querySelector("[data-k]");
@@ -338,7 +344,8 @@ function buildForm(force){
     if(x.type=="checkbox")x.checked=y.checked;else if(x.value!=y.value)x.value=y.value;
     const v=a.querySelector("[data-for]");if(v)v.textContent=b.querySelector("[data-for]").textContent});
   syncLiveToggles()}
-function syncLiveToggles(){$$('#live [data-k]').forEach(i=>i.checked=S[i.dataset.k]=="on")}
+function showMqtt(){const p=$("#mqttState");if(p&&status)p.textContent="Now: "+(status.mqtt||"Off")}
+function syncLiveToggles(){showMqtt();$$('#live [data-k]').forEach(i=>i.checked=S[i.dataset.k]=="on")}
 function valueOf(i){if(i.type=="checkbox")return i.checked?"on":"off";if(i.dataset.dist!=null)return i.value+(feet?" ft":" m");return i.value}
 // A filter level changes several settings, and changing one of those makes it Custom: fetch them again.
 const FILTERS=["filter","sensitivity","steady_filter","ghost_filter","clutter_filter","still_targets","use_field_map"];
@@ -346,7 +353,7 @@ async function reloadSettings(){const s=await api("/api/settings").catch(()=>nul
 async function save(k,v){
   const old=S[k];S[k]=v;
   const r=await api("/api/settings",{[k]:v}).catch(()=>({error:"No connection"}));
-  if(r.ok){toast("Saved");if(k=="units"){feet=v=="ft";buildForm()}if(k=="web_password")S.web_password_set=!!v;if(FILTERS.includes(k))setTimeout(reloadSettings,500)}
+  if(r.ok){toast("Saved");if(k=="units"){feet=v=="ft";buildForm()}if(k+"_set" in S)S[k+"_set"]=!!v;if(k.startsWith("mqtt"))setTimeout(refreshStatus,2500);if(FILTERS.includes(k))setTimeout(reloadSettings,500)}
   else{S[k]=old;toast((r.errors&&r.errors[k])||r.error||"Not saved",1);buildForm(true)}}
 function bindInputs(root){
   root.querySelectorAll("[data-k]").forEach(i=>{
@@ -474,9 +481,9 @@ async function waitForRestart(version){
 async function refreshStatus(){
   const s=await api("/api/status").catch(()=>null);if(!s||!s.version)return;status=s;
   $("#sub").textContent=`v${s.version}`+(s.wifi.state=="connected"?` · ${s.wifi.host}.local`:s.wifi.hotspot?" · hotspot":"")+(s.battery.on&&s.battery.valid?` · ${s.battery.percent}%`:"");
-  $("#uVer").textContent=s.version;$("#uBuilt").textContent="built "+s.built;
+  showMqtt();$("#uVer").textContent=s.version;$("#uBuilt").textContent="built "+s.built;
   const h=s.history;$("#visits").innerHTML=h.length?`<table><tr><th>When</th><th>Stayed</th><th>Closest</th><th>People</th></tr>${h.map(v=>`<tr><td>${esc(v.time?v.time.slice(5):ago(v.ago))}</td><td>${v.ongoing?"here now":fmtDur(v.duration)}</td><td>${fmtDist(v.closest,1)}</td><td>${v.people}</td></tr>`).join("")}</table>`:"None yet";
-  const rows=[["Version",s.version+" ("+s.board+")"],["Time",s.time||"not set (needs home Wi-Fi)"],["Running for",fmtDur(s.uptime)],["Free memory",s.heap+" KB"],
+  const rows=[["Version",s.version+" ("+s.board+")"],["Last start",s.start||"–"],["Home Assistant (MQTT)",s.mqtt||"Off"],["Time",s.time||"not set (needs home Wi-Fi)"],["Running for",fmtDur(s.uptime)],["Free memory",s.heap+" KB"],
     ["Radar",s.radar.ok?`OK, ${s.radar.rate} reports/s`:"not connected"],["Radar link",`${s.radar.bad} bad reports, lost ${s.radar.drops} times`],
     ["SD card",s.sd.card?(s.sd.logging?"logging":"in, not logging"):"none"]];
   if(s.battery.on)rows.push(["Battery",s.battery.valid?`${s.battery.volts.toFixed(2)} V, ${s.battery.percent}%`:"no reading"]);

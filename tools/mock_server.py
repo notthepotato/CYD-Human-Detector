@@ -26,11 +26,11 @@ SETTINGS = {
     "beep_hz": "2600", "volume": "high", "led": "alert", "led_color": "red", "led_brightness": "100",
     "led_invert": "off", "log": "on", "brightness": "100", "dim_after": "0", "dim_brightness": "10",
     "theme": "green", "trails": "on", "rotation": "1", "invert_colors": "off", "wifi": "hotspot",
-    "wifi_ssid": "", "hostname": "humandetector", "timezone": "pacific", "battery": "on",
+    "wifi_ssid": "", "hostname": "humandetector", "timezone": "pacific", "mqtt": "off", "mqtt_host": "", "mqtt_port": "1883", "mqtt_user": "", "battery": "on",
     "battery_divider": "2", "battery_offset": "0", "zone1": "ignore, 120, 180, 220, 280", "zone2": "off",
     "zone3": "off", "zone4": "off",
 }
-SECRETS = {"wifi_password": "", "web_password": "", "hotspot_password": "k7mvq2xa"}
+SECRETS = {"wifi_password": "", "web_password": "", "mqtt_password": "", "hotspot_password": "k7mvq2xa"}
 FILTER_KEYS = ("sensitivity", "steady_filter", "ghost_filter", "clutter_filter", "still_targets", "use_field_map")
 LEVELS = {
     "off": ("instant", "off", "off", "off", "on", "off"), "low": ("fast", "off", "on", "off", "on", "on"),
@@ -126,6 +126,7 @@ class Handler(BaseHTTPRequestHandler):
                 s = dict(SETTINGS)
             s["wifi_password_set"] = bool(SECRETS["wifi_password"])
             s["web_password_set"] = bool(SECRETS["web_password"])
+            s["mqtt_password_set"] = bool(SECRETS["mqtt_password"])
             s["timezones"] = TIMEZONES
             self.send(200, s)
         elif url.path == "/api/status":

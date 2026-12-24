@@ -18,6 +18,7 @@ namespace net {
 struct Snapshot {
   uint32_t uptimeMs = 0;  // starts over after 49 days
   uint32_t uptimeS = 0;
+  const char* startReason = "";  // why the board last started
   bool radarConnected = false;
   float radarRate = 0;
   uint32_t frames = 0, badFrames = 0, drops = 0;

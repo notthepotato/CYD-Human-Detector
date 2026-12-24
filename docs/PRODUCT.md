@@ -1,0 +1,71 @@
+# Before selling it
+
+What's still needed to go from a working gadget to something you can sell, mostly for the United States. This is a starting point, **not legal advice**: check it with a test lab before spending money or taking orders.
+
+## 1. Radio approval (the big one)
+
+The detector has two transmitters: the ESP32's Wi-Fi and the 24 GHz radar. In the US, [47 CFR 2.803](https://www.ecfr.gov/current/title-47/chapter-I/subchapter-A/part-2/subpart-I) says nobody may market a radio device until it's authorized. "Market" includes **offering or advertising it for sale**, so this comes before a store page or pre-orders.
+
+The usual cheap route is to build from modules that already have an FCC approval, instead of getting the whole product certified as a new transmitter:
+
+| Part | What to check |
+|---|---|
+| **ESP32 module** on the CYD | The metal can should have an FCC ID printed on it. Espressif's ESP-WROOM-32 is [2AC7Z-ESPWROOM32](https://fccid.io/2AC7Z-ESPWROOM32). CYDs come from many makers, so read the ones you'll actually ship. |
+| **HLK-LD2450** radar | There's an FCC listing, [2AD56HLK-LD2450](https://fccid.io/2AD56HLK-LD2450/User-Manual/User-Manual-9190803). Ask Hi-Link for the grant, and whether it's a **modular** approval. |
+| **RD-03D** radar | I found no FCC ID for it. Ask Ai-Thinker before choosing it for a product. The firmware works with either radar. |
+
+Even with approved modules, the finished product still needs:
+
+- **Its own emissions test.** The modules' approvals don't cover the rest of the electronics; [the maker of the finished product is responsible for that](https://www.ezurio.com/resources/white-papers/fcc-guidance-on-transmitter-modules).
+- **A check that both may transmit at once.** Each module's grant has conditions on being used next to another transmitter.
+- **A label** when the modules can't be seen: "Contains Transmitter Module FCC ID: …" for each one ([47 CFR 15.212](https://www.ecfr.gov/current/title-47/chapter-I/subchapter-A/part-15/subpart-C/section-15.212)).
+- **The modules used as approved:** same antenna, and within the grant's power and distance conditions.
+
+Other countries have their own rules (CE in the EU, UKCA in the UK, ISED in Canada).
+
+## 2. Power
+
+- Sell it **with USB or 5 V power from a supply that's already safety-certified**, rated 1 A or more. Don't design your own mains supply.
+- Use one power connector that can't be plugged in backwards, and make it impossible to connect USB and the 5 V input at the same time (see [WIRING.md](WIRING.md)).
+- **A lithium battery makes this much harder:** protection circuit, charging safety, and transport testing (UN 38.3) before it can be shipped. Leave it out of the first version.
+
+## 3. Hardware
+
+- **The CYD is a development board.** Makers change it without notice, so buy a batch, test it, and keep a note of which version you used. A custom board is the usual next step once it sells.
+- **An enclosure:** the radar needs plastic in front of it, not metal, and must be held still. Test the range with the real case on.
+- **Solid connections:** locking connectors or soldered wires with strain relief, not loose jumpers.
+- **A test for every unit:** the start-up screen, the four touch targets, the radar finding a person at a known distance, a beep, the LED, and the hotspot.
+
+## 4. Firmware
+
+| | |
+|---|---|
+| Each unit makes its own hotspot password | Done |
+| A bad update undoes itself; a freeze restarts it | Done |
+| Settings survive power cuts and updates | Done |
+| Nothing leaves the house: no cloud, no account | Done. (On home Wi-Fi it asks internet time servers for the time.) |
+| Web app password | Off until the owner sets one. Consider requiring one. |
+| Updates checked for *who made them* | **Not done.** An update is checked for the right type, not a signature, so anyone who can open the web app could install their own. |
+| Tested for weeks on real hardware | **Not done.** So far it's tests on a computer and in an emulator. |
+
+## 5. What you say about it
+
+- **Don't sell it as a heartbeat, medical, fall or safety device.** It finds moving people by radar; it doesn't measure a heartbeat. If the product name has "heart beat" in it, say so clearly on the page and the box.
+- **Don't promise it catches everyone.** Someone sitting perfectly still can disappear, and reflections can look like people. It's not a security alarm.
+- It senses people through some walls. Tell buyers to use it only where they're allowed to.
+
+## 6. Licences
+
+This project's own code is [MIT](../LICENSE), so you can sell it. The firmware also contains other people's work, whose licence texts have to come with the product (a page in the manual or a link):
+
+- **Arduino-ESP32 core:** LGPL 2.1. Its users must be able to swap in their own version of it, so keep this source public, and keep the board open to being reflashed.
+- **Adafruit GFX, BusIO and ILI9341:** BSD or MIT, credit needed.
+- **ESP-IDF** (Espressif's system underneath): mostly Apache 2.0, with parts under other licences.
+
+## A sensible order
+
+1. Build 3 to 5 units and leave them running for a few weeks.
+2. Pick the radar by its FCC paperwork, and get both modules' grants.
+3. Settle the case and power supply.
+4. Get a quote from a test lab, with the grants in hand.
+5. Only then take orders.

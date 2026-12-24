@@ -243,6 +243,14 @@ const KeyInfo kKeys[] = {
     {"timezone", "\n# For the times in the log (needs home Wi-Fi). pacific, mountain, arizona, central,\n"
                  "# eastern, alaska, hawaii, atlantic, uk, central-europe, india, japan,\n"
                  "# australia-east, utc, or a POSIX TZ string.\n", false},
+    {"mqtt", "\n# ---------------------------------------------------------------- Home Assistant\n"
+             "\n"
+             "# Report to an MQTT broker over home Wi-Fi (on / off): its address, port and login.\n"
+             "# To set the password here, add mqtt_password = ... (removed once it's saved).\n", false},
+    {"mqtt_host", nullptr, false},
+    {"mqtt_port", nullptr, false},
+    {"mqtt_user", nullptr, false},
+    {"mqtt_password", nullptr, true},
     {"battery", "\n# ---------------------------------------------------------------- battery\n"
                 "\n"
                 "# Show the battery level, measured through a voltage divider into IO35 (on / off).\n"
@@ -299,6 +307,14 @@ bool validHostname(const char* s) {
   for (size_t i = 0; i < n; i++) {
     char c = s[i];
     if (!((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '-')) return false;
+  }
+  return true;
+}
+
+// Empty, or what a name or IPv4 address can have in it (so not "http://..." or "name:1883").
+bool validAddress(const char* s) {
+  for (; *s; s++) {
+    if (!isalnum((unsigned char)*s) && *s != '.' && *s != '-' && *s != '_') return false;
   }
   return true;
 }
@@ -678,6 +694,23 @@ ConfigLine applySetting(const char* key, const char* value, Settings& s, char* w
       posix = value;
     }
     copyText(s.timezone, sizeof(s.timezone), posix);
+  } else if (equalsNoCase(key, "mqtt")) {
+    if (!parseOnOff(value, on)) return fail(why, whyLen, "mqtt: on or off");
+    s.mqtt = on;
+  } else if (equalsNoCase(key, "mqtt_host")) {
+    if (strlen(value) > 48 || !validAddress(value)) {
+      return fail(why, whyLen, "mqtt_host: a name or IP address, like homeassistant.local");
+    }
+    copyText(s.mqttHost, sizeof(s.mqttHost), value);
+  } else if (equalsNoCase(key, "mqtt_port")) {
+    if (!parseLong(value, 1, 65535, n)) return fail(why, whyLen, "mqtt_port: 1 to 65535 (usually 1883)");
+    s.mqttPort = (uint16_t)n;
+  } else if (equalsNoCase(key, "mqtt_user")) {
+    if (strlen(value) > 32 || !printable(value)) return fail(why, whyLen, "mqtt_user: up to 32 characters");
+    copyText(s.mqttUser, sizeof(s.mqttUser), value);
+  } else if (equalsNoCase(key, "mqtt_password")) {
+    if (strlen(value) > 64 || !printable(value)) return fail(why, whyLen, "mqtt_password: up to 64 characters");
+    copyText(s.mqttPassword, sizeof(s.mqttPassword), value);
   } else if (equalsNoCase(key, "battery")) {
     if (!parseOnOff(value, on)) return fail(why, whyLen, "battery: on or off");
     s.battery = on;
@@ -811,6 +844,16 @@ bool formatSetting(const char* key, const Settings& s, char* out, size_t outLen)
   } else if (!strcmp(key, "timezone")) {
     const char* name = timezoneName(s.timezone);
     formatString(name ? name : s.timezone, out, outLen);
+  } else if (!strcmp(key, "mqtt")) {
+    onOff(s.mqtt);
+  } else if (!strcmp(key, "mqtt_host")) {
+    formatString(s.mqttHost, out, outLen);
+  } else if (!strcmp(key, "mqtt_port")) {
+    snprintf(out, outLen, "%u", s.mqttPort);
+  } else if (!strcmp(key, "mqtt_user")) {
+    formatString(s.mqttUser, out, outLen);
+  } else if (!strcmp(key, "mqtt_password")) {
+    formatString(s.mqttPassword, out, outLen);
   } else if (!strcmp(key, "battery")) {
     onOff(s.battery);
   } else if (!strcmp(key, "battery_divider")) {

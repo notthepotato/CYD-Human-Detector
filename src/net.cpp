@@ -13,6 +13,7 @@
 #include <time.h>
 
 #include "firmware_image.h"
+#include "mqtt_link.h"
 #include "ota.h"
 #include "storage.h"
 #include "web_page.h"
@@ -491,6 +492,8 @@ void handleStatus() {
   o += '{';
   Json j(o);
   j.str("version", FW_VERSION);
+  j.str("start", s.startReason);
+  j.str("mqtt", mqtt_link::status());
   j.str("built", kFirmwareTag.built);
   j.str("board", FW_BOARD);
   j.num("uptime", s.uptimeS);
@@ -588,6 +591,10 @@ void handleSettingsGet() {
     // Strings come back as typed, not quoted the config.txt way.
     if (!strcmp(key, "wifi_ssid")) {
       snprintf(value, sizeof(value), "%s", s.settings.wifiSsid);
+    } else if (!strcmp(key, "mqtt_host")) {
+      snprintf(value, sizeof(value), "%s", s.settings.mqttHost);
+    } else if (!strcmp(key, "mqtt_user")) {
+      snprintf(value, sizeof(value), "%s", s.settings.mqttUser);
     } else if (!strcmp(key, "timezone")) {
       const char* name = timezoneName(s.settings.timezone);
       snprintf(value, sizeof(value), "%s", name ? name : s.settings.timezone);
@@ -596,6 +603,7 @@ void handleSettingsGet() {
   }
   j.boolean("wifi_password_set", s.settings.wifiPassword[0] != 0);
   j.boolean("web_password_set", s.settings.webPassword[0] != 0);
+  j.boolean("mqtt_password_set", s.settings.mqttPassword[0] != 0);
   j.key("timezones");
   o += '[';
   for (int i = 0; i < timezoneCount(); i++) {
