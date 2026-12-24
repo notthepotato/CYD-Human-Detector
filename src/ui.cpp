@@ -1,8 +1,8 @@
 #include "ui.h"
 
-#include <Fonts/FreeSans9pt7b.h>
-#include <Fonts/FreeSansBold12pt7b.h>
-#include <Fonts/FreeSansBold9pt7b.h>
+#include "fonts/Sans9.h"
+#include "fonts/SansBold12.h"
+#include "fonts/SansBold9.h"
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -148,7 +148,7 @@ void fitText(char* s, int width, const GFXfont* font) {
 void button(Canvas8& c, int x, int y, int w, int h, const char* label, bool pressed, uint8_t ink, uint8_t fill = Panel) {
   c.fillRoundRect(x, y, w, h, 6, pressed ? (uint8_t)Press : fill);
   c.roundRect(x, y, w, h, 6, ink == (uint8_t)Text ? (uint8_t)Grid : ink);
-  c.textCentered(label, x + w / 2, y + h / 2 + 5, &FreeSans9pt7b, ink);
+  c.textCentered(label, x + w / 2, y + h / 2 + 5, &Sans9, ink);
 }
 
 bool inside(int x, int y, int bx, int by, int bw, int bh) { return x >= bx && x < bx + bw && y >= by && y < by + bh; }
@@ -1097,7 +1097,7 @@ void Ui::calibrationTouch(bool down, float rawX, float rawY, uint32_t nowMs) {
 void Ui::drawCalibration(Canvas8& c, uint32_t nowMs) {
   c.clear(Bg);
   if (calStep_ >= 4) {
-    c.textCentered("Touch calibrated", 160, 112, &FreeSansBold12pt7b, Accent);
+    c.textCentered("Touch calibrated", 160, 112, &SansBold12, Accent);
     if (nowMs - calDoneMs_ > 1200) {
       page_ = calReturn_;
       scroll_ = 0;
@@ -1108,15 +1108,15 @@ void Ui::drawCalibration(Canvas8& c, uint32_t nowMs) {
   crosshair(c, tx, ty, calDown_ ? White : Accent);
   int textY = calStep_ == 3 ? 160 : 70;
   c.textCentered(calFirstRun_ ? "Welcome! First, the touch screen:" : "Touch calibration", 160, textY,
-                 &FreeSansBold9pt7b, Text);
+                 &SansBold9, Text);
   char line[48];
   if (calStep_ < 3) {
     snprintf(line, sizeof(line), "Tap the middle of the cross (%d of 3)", calStep_ + 1);
   } else {
     snprintf(line, sizeof(line), "Tap the cross once more to check");
   }
-  c.textCentered(line, 160, textY + 24, &FreeSans9pt7b, Text);
-  if (calMessage_[0]) c.textCentered(calMessage_, 160, textY + 46, &FreeSans9pt7b, calMessageBad_ ? Amber : TextDim);
+  c.textCentered(line, 160, textY + 24, &Sans9, Text);
+  if (calMessage_[0]) c.textCentered(calMessage_, 160, textY + 46, &Sans9, calMessageBad_ ? Amber : TextDim);
   smallCentered(c, calFirstRun_ ? "A stylus or fingernail works best" : "BOOT button: cancel", 160,
                 calStep_ == 3 ? 222 : 132, TextDim);
 }
@@ -1130,8 +1130,8 @@ void Ui::drawHeader(Canvas8& c, const char* text) const {
   if (pressed) c.fillRect(0, 0, 56, kHeaderH - 1, Press);
   c.line(22, 8, 13, 16, Accent, 3);
   c.line(13, 16, 22, 24, Accent, 3);
-  c.text("Back", 28, 21, &FreeSans9pt7b, AccentDim);
-  c.textCentered(text, 172, 22, &FreeSansBold9pt7b, Text);
+  c.text("Back", 28, 21, &Sans9, AccentDim);
+  c.textCentered(text, 172, 22, &SansBold9, Text);
 }
 
 void Ui::drawList(Canvas8& c, const Status& st) {
@@ -1181,20 +1181,20 @@ void Ui::drawList(Canvas8& c, const Status& st) {
     snprintf(label, sizeof(label), "%s", r.label);
     int labelRoom = (r.kind == Kind::Number || r.kind == Kind::Choice) ? kMinusX - 18 : 300;
     if (r.kind == Kind::Info || r.kind == Kind::Link || r.kind == Kind::Button) {
-      int vw = r.value[0] ? Canvas8::textWidth(r.value, &FreeSans9pt7b) + 24 : 0;
+      int vw = r.value[0] ? Canvas8::textWidth(r.value, &Sans9) + 24 : 0;
       labelRoom = 300 - vw;
       if (labelRoom < 120) labelRoom = 120;
     }
     if (r.kind == Kind::Toggle) labelRoom = 240;
-    fitText(label, labelRoom, &FreeSans9pt7b);
-    c.text(label, 12, y + 26, &FreeSans9pt7b, labelInk);
+    fitText(label, labelRoom, &Sans9);
+    c.text(label, 12, y + 26, &Sans9, labelInk);
 
     switch (r.kind) {
       case Kind::Link: {
         int x = 306;
         c.line(x - 5, y + 14, x, y + 20, TextDim, 2);
         c.line(x, y + 20, x - 5, y + 26, TextDim, 2);
-        if (r.value[0]) textRight(c, r.value, x - 12, y + 26, &FreeSans9pt7b, TextDim);
+        if (r.value[0]) textRight(c, r.value, x - 12, y + 26, &Sans9, TextDim);
         break;
       }
       case Kind::Toggle: {
@@ -1225,8 +1225,8 @@ void Ui::drawList(Canvas8& c, const Status& st) {
         }
         char val[48];
         snprintf(val, sizeof(val), "%s", r.value);
-        fitText(val, kPlusX - kMinusX - kMinusW - 6, &FreeSans9pt7b);
-        c.textCentered(val, kValueCenter, y + 26, &FreeSans9pt7b, r.enabled ? Text : Grid);
+        fitText(val, kPlusX - kMinusX - kMinusW - 6, &Sans9);
+        c.textCentered(val, kValueCenter, y + 26, &Sans9, r.enabled ? Text : Grid);
         break;
       }
       case Kind::Info:
@@ -1234,9 +1234,9 @@ void Ui::drawList(Canvas8& c, const Status& st) {
         if (!r.value[0]) break;
         char val[48];
         snprintf(val, sizeof(val), "%s", r.value);
-        int room = 300 - 12 - Canvas8::textWidth(label, &FreeSans9pt7b) - 16;
-        fitText(val, room, &FreeSans9pt7b);
-        textRight(c, val, 308, y + 26, &FreeSans9pt7b, r.kind == Kind::Button ? AccentDim : TextDim);
+        int room = 300 - 12 - Canvas8::textWidth(label, &Sans9) - 16;
+        fitText(val, room, &Sans9);
+        textRight(c, val, 308, y + 26, &Sans9, r.kind == Kind::Button ? AccentDim : TextDim);
         break;
       }
       default:
@@ -1361,7 +1361,7 @@ void Ui::drawFieldCal(Canvas8& c) {
   if (!cal_) return;
   const FieldCalibration& f = *cal_;
   char line[64];
-  auto head = [&](const char* s, uint8_t ink = Accent) { c.textCentered(s, 160, 62, &FreeSansBold12pt7b, ink); };
+  auto head = [&](const char* s, uint8_t ink = Accent) { c.textCentered(s, 160, 62, &SansBold12, ink); };
   auto text = [&](int row, const char* s, uint8_t ink = Text) { smallCentered(c, s, 160, 78 + row * 12, ink); };
   auto bar = [&](float share) {
     c.rect(30, 168, 260, 14, AccentDim);
@@ -1389,7 +1389,7 @@ void Ui::drawFieldCal(Canvas8& c) {
     case P::FriendCountdown:
       head(f.phase() == P::Countdown ? "Get ready" : "Friend in view?");
       snprintf(line, sizeof(line), "%d", f.secondsLeft());
-      c.textCentered(line, 160, 126, &FreeSansBold12pt7b, Text);
+      c.textCentered(line, 160, 126, &SansBold12, Text);
       text(7, f.phase() == P::Countdown ? "Point it away from everyone" : "Keep them in front of you");
       break;
     case P::EmptyWalk:
@@ -1397,7 +1397,7 @@ void Ui::drawFieldCal(Canvas8& c) {
       head(f.phase() == P::EmptyWalk ? "Walk around" : "Follow your friend");
       text(1, f.phase() == P::EmptyWalk ? "Keep everyone else out of view" : "Keep them in front of you, near and far");
       snprintf(line, sizeof(line), "%d s left", f.secondsLeft());
-      c.textCentered(line, 160, 128, &FreeSansBold9pt7b, Text);
+      c.textCentered(line, 160, 128, &SansBold9, Text);
       snprintf(line, sizeof(line), "The radar has reported %d things", f.reportsSeen());
       text(6, line, TextDim);
       bar((float)f.elapsedMs() / f.walkMs());
@@ -1406,7 +1406,7 @@ void Ui::drawFieldCal(Canvas8& c) {
       head("Working it out");
       text(1, "Replaying your walks with every filter setting");
       snprintf(line, sizeof(line), "%d%%", f.percent());
-      c.textCentered(line, 160, 138, &FreeSansBold9pt7b, Text);
+      c.textCentered(line, 160, 138, &SansBold9, Text);
       bar(f.percent() / 100.0f);
       break;
     case P::Done: {
@@ -1460,7 +1460,7 @@ void Ui::drawQr(Canvas8& c, const Status& st) {
   c.clear(Bg);
   drawHeader(c, title());
   if (!st.hotspotOn || !st.qr || st.qrSize <= 0) {
-    c.textCentered("The hotspot is off", 160, 120, &FreeSans9pt7b, TextDim);
+    c.textCentered("The hotspot is off", 160, 120, &Sans9, TextDim);
     return;
   }
   const int area = 196;
@@ -1490,7 +1490,7 @@ void Ui::drawDialog(Canvas8& c) const {
   const int x = 24, y = 50, w = 272, h = 140;
   c.fillRoundRect(x, y, w, h, 8, Panel);
   c.roundRect(x, y, w, h, 8, dialog_.danger ? Red : Accent);
-  c.textCentered(dialog_.title, 160, y + 28, &FreeSansBold9pt7b, Text);
+  c.textCentered(dialog_.title, 160, y + 28, &SansBold9, Text);
   if (dialog_.line1[0]) smallCentered(c, dialog_.line1, 160, y + 46, Text);
   if (dialog_.line2[0]) smallCentered(c, dialog_.line2, 160, y + 60, TextDim);
   button(c, 40, 146, 112, 36, dialog_.ignoreSpot ? "Close" : "Cancel", pressPart_ == Part::DialogNo, Text);

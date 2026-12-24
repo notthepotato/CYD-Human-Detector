@@ -1,9 +1,9 @@
 #include "radar_view.h"
 
-#include <Fonts/FreeSans9pt7b.h>
-#include <Fonts/FreeSansBold12pt7b.h>
-#include <Fonts/FreeSansBold18pt7b.h>
-#include <Fonts/FreeSansBold9pt7b.h>
+#include "fonts/Sans9.h"
+#include "fonts/SansBold12.h"
+#include "fonts/SansBold18.h"
+#include "fonts/SansBold9.h"
 #include <math.h>
 #include <stdio.h>
 #include <string.h>
@@ -348,7 +348,7 @@ void drawNotice(Canvas8& c, const char* title, const char* line) {
   const int w = 220, h = line ? 40 : 28, x = 160 - w / 2, y = 64;
   c.fillRect(x, y, w, h, Panel);
   c.rect(x, y, w, h, Accent, 2);
-  c.textCentered(title, 160, y + 19, &FreeSansBold9pt7b, Accent);
+  c.textCentered(title, 160, y + 19, &SansBold9, Accent);
   if (line) smallCentered(c, line, 160, y + 27, Text);
 }
 
@@ -371,7 +371,7 @@ void drawStatus(Canvas8& c, const Info& info, const Anim& anim, bool live) {
     }
   }
   c.fillRect(kStatusX, kStatusY, kStatusW, kStatusH, fill);
-  c.textCentered(word, kStatusX + kStatusW / 2, kStatusY + 19, &FreeSansBold9pt7b, ink);
+  c.textCentered(word, kStatusX + kStatusW / 2, kStatusY + 19, &SansBold9, ink);
 }
 
 void drawDistance(Canvas8& c, const Info& info, bool live) {
@@ -380,7 +380,7 @@ void drawDistance(Canvas8& c, const Info& info, bool live) {
     const Person& p = info.people[0];
     char d[12];
     formatShort(p.distanceCm(), info.settings->useFeet, d, sizeof(d));
-    c.textCentered(d, cx + 1, 235, &FreeSansBold12pt7b, counts(p, *info.settings) ? Red : Amber);
+    c.textCentered(d, cx + 1, 235, &SansBold12, counts(p, *info.settings) ? Red : Amber);
   } else {
     c.fillRect(cx - 10, 226, 21, 2, live ? Accent : Grid);
   }
@@ -390,7 +390,7 @@ void drawNoRadarHelp(Canvas8& c, uint32_t linkDrops) {
   const int x = 66, y = 90, w = 188, h = 84;
   c.fillRect(x, y, w, h, Panel);
   c.rect(x, y, w, h, Amber, 2);
-  c.textCentered("NO RADAR", 160, y + 24, &FreeSansBold12pt7b, Amber);
+  c.textCentered("NO RADAR", 160, y + 24, &SansBold12, Amber);
   smallCentered(c, "Radar TX -> IO27 (CN1)", 160, y + 34, Text);
   smallCentered(c, "Radar RX -> IO22 (CN1)", 160, y + 44, Text);
   smallCentered(c, "VCC -> VIN on P1 (5 V)", 160, y + 54, Text);
@@ -704,9 +704,9 @@ void drawRadar(Canvas8& c, const Info& info, const Anim& anim) {
 
 void drawMessage(Canvas8& c, const char* title, const char* line1, const char* line2, int percent, bool problem) {
   c.clear(Bg);
-  c.textCentered(title, 160, 86, &FreeSansBold12pt7b, problem ? Amber : Accent);
-  if (line1 && line1[0]) c.textCentered(line1, 160, 116, &FreeSans9pt7b, Text);
-  if (line2 && line2[0]) c.textCentered(line2, 160, 138, &FreeSans9pt7b, TextDim);
+  c.textCentered(title, 160, 86, &SansBold12, problem ? Amber : Accent);
+  if (line1 && line1[0]) c.textCentered(line1, 160, 116, &Sans9, Text);
+  if (line2 && line2[0]) c.textCentered(line2, 160, 138, &Sans9, TextDim);
   if (percent >= 0) {
     const int x = 40, y = 158, w = 240, h = 16;
     c.rect(x, y, w, h, AccentDim);
@@ -721,15 +721,15 @@ void drawMessage(Canvas8& c, const char* title, const char* line1, const char* l
 void drawSplash(Canvas8& c, const char* version, const SplashLine* lines, int count) {
   initTables();
   c.clear(Bg);
-  c.textCentered("Human Detector", 160, 66, &FreeSansBold18pt7b, Accent);
+  c.textCentered("Human Detector", 160, 66, &SansBold18, Accent);
   char v[40];
   snprintf(v, sizeof(v), "Version %s", version);
-  c.textCentered(v, 160, 92, &FreeSans9pt7b, TextDim);
+  c.textCentered(v, 160, 92, &Sans9, TextDim);
   int y = 128;
   for (int i = 0; i < count; i++) {
     if (!lines[i].text || !lines[i].text[0]) continue;
     uint8_t color = lines[i].tone == Tone::Good ? Accent : (lines[i].tone == Tone::Warning ? Amber : TextDim);
-    c.textCentered(lines[i].text, 160, y, &FreeSans9pt7b, color);
+    c.textCentered(lines[i].text, 160, y, &Sans9, color);
     y += 22;
   }
 }

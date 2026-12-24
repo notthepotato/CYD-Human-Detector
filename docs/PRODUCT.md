@@ -56,11 +56,11 @@ Other countries have their own rules (CE in the EU, UKCA in the UK, ISED in Cana
 
 ## 6. Licences
 
-This project's own code is [MIT](../LICENSE), so you can sell it. The firmware also contains other people's work, whose licence texts have to come with the product (a page in the manual or a link):
+This project's own code is [MIT](../LICENSE), so you can sell it. The firmware also contains other people's work, whose licence texts have to come with the product. They're collected in **[THIRD-PARTY-LICENSES.txt](THIRD-PARTY-LICENSES.txt)**: put a link to it in the manual or on the box, and include the file in your downloads.
 
 - **Arduino-ESP32 core:** LGPL 2.1. Its users must be able to swap in their own version of it, so keep this source public, and keep the board open to being reflashed.
-- **Adafruit GFX, BusIO and ILI9341:** BSD or MIT, credit needed.
-- **ESP-IDF** (Espressif's system underneath): mostly Apache 2.0, with parts under other licences.
+- **The screen's font** is Liberation Sans, under the SIL Open Font License. (Up to 2.8.0 it was GNU FreeFont, which is [GPL](https://www.gnu.org/s/freefont/license.html) with an exception written for documents. Sell units with 2.8.1 or newer.)
+- The list was put together from what gets linked into the firmware. Have it checked along with the rest before you sell many.
 
 ## A sensible order
 

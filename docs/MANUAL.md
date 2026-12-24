@@ -73,3 +73,5 @@ Open the app's **Update** tab, choose the update file and tap **Install**. Leave
 Everything stays on the detector and your own network: no account and no cloud. With an SD card in, it keeps a list of when someone came and went, but not who. It can sense people through some walls, so only use it where you're allowed to.
 
 More detail on everything: [README](../README.md).
+
+The software inside includes open-source work. Its licenses: [THIRD-PARTY-LICENSES.txt](THIRD-PARTY-LICENSES.txt).

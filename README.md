@@ -304,7 +304,7 @@ python3 tools/mqtt_test.py
 - `tools/qemu_smoke.py`: boots the real firmware in Espressif's QEMU, feeds it RD-03D frames of a person walking in and out, and checks the arrival, departure and radar-lost handling, then changes settings, cuts the power and checks they're all still there.
 - `tools/mock_server.py`: a fake detector for working on the web app (`python3 tools/mock_server.py`, then http://localhost:8080). `tools/web_test.py` drives it in a browser; with `--device`, against the firmware's own web server.
 - `tools/qemu_soak.py`: runs the firmware for as long as you like with three restless people, a bad radar cable and settings that keep changing, and watches its memory.
-- `tools/render_screens.py`: renders `docs/images/` from the firmware's drawing code. `tools/draw_schematic.py` draws the wiring schematic, with the pin numbers from `include/pins.h`.
+- `tools/render_screens.py`: renders `docs/images/` from the firmware's drawing code. `tools/draw_schematic.py` draws the wiring schematic, with the pin numbers from `include/pins.h`. `tools/make_fonts.sh` makes the screen's fonts.
 
 **Releasing:** bump `FW_VERSION` in `include/firmware_image.h`, copy the two new `.bin` files into `prebuilt/`, push, then push a tag `v<version>` (or create a release with that tag on GitHub): GitHub Actions builds both `.bin` files and attaches them to the release.
 
@@ -314,4 +314,4 @@ python3 tools/mqtt_test.py
 
 ## License
 
-MIT, see [LICENSE](LICENSE). The prebuilt firmware also contains the Arduino-ESP32 core and the Adafruit BusIO, GFX and ILI9341 libraries, each under its own license.
+MIT, see [LICENSE](LICENSE). The firmware also contains other people's work, each under its own license: [docs/THIRD-PARTY-LICENSES.txt](docs/THIRD-PARTY-LICENSES.txt).
