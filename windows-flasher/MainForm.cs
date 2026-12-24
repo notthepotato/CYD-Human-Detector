@@ -21,6 +21,11 @@ namespace HeartbeatFlasher
         readonly LinkLabel driver = new LinkLabel { AutoSize = true, Visible = false, Margin = new Padding(3, 0, 3, 4) };
         readonly LinkLabel retry = new LinkLabel { Text = "Try again", AutoSize = true, Visible = false };
         readonly CheckBox erase = new CheckBox { Text = "Erase everything first (settings, zones, Wi-Fi and calibration)", AutoSize = true };
+        readonly Picker batteries = new Picker { Dock = DockStyle.Fill };
+        readonly Label batteryNote = Note();
+        readonly FlowLayoutPanel custom = new FlowLayoutPanel { AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, Visible = false, Margin = new Padding(0, 2, 0, 0) };
+        readonly TextBox full = Box("8.4", "The whole battery's voltage, fully charged"), empty = Box("6.6", "Its voltage when it should be charged again"),
+            r1 = Box("22", "The resistor from battery + to IO35, in kiloohms"), r2 = Box("10", "The resistor from IO35 to GND, in kiloohms");
         readonly PlainButton install = new PlainButton { Text = "Install", Size = new Size(150, 42) };
         readonly Bar bar = new Bar { Dock = DockStyle.Fill, Height = 14, Visible = false, Margin = new Padding(3, 4, 3, 4) };
         readonly LinkLabel details = new LinkLabel { Text = "Show details", AutoSize = true };
@@ -34,6 +39,7 @@ namespace HeartbeatFlasher
         bool busy, looking, emulated;
 
         static Label Note() => new Label { AutoSize = true, Tag = Tone.Soft, MaximumSize = new Size(560, 0), Margin = new Padding(3, 3, 3, 6) };
+        static TextBox Box(string text, string what) => new TextBox { Text = text, AccessibleName = what, Width = 52, BorderStyle = BorderStyle.FixedSingle, MaxLength = 6, Margin = new Padding(3, 3, 12, 3) };
         static Label Heading(string text) => new Label { Text = text, AutoSize = true, Font = new Font("Segoe UI Semibold", 11f), Margin = new Padding(3, 12, 3, 3) };
 
         MainForm(bool preview, Theme look)
@@ -42,8 +48,8 @@ namespace HeartbeatFlasher
             Font = new Font("Segoe UI", 10f);
             AutoScaleDimensions = new SizeF(96, 96);
             AutoScaleMode = AutoScaleMode.Dpi;
-            ClientSize = new Size(620, 500);
-            MinimumSize = new Size(560, 500);
+            ClientSize = new Size(620, 640);
+            MinimumSize = new Size(560, 640);
             StartPosition = FormStartPosition.CenterScreen;
 
             var top = new Label { Text = "Heartbeat Sensor Flasher", Dock = DockStyle.Top, Height = 58, BackColor = Header, ForeColor = Color.White, Font = new Font("Segoe UI Semibold", 15f), TextAlign = ContentAlignment.MiddleLeft, Padding = new Padding(20, 0, 0, 0) };
@@ -51,12 +57,22 @@ namespace HeartbeatFlasher
             grid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
             install.Margin = new Padding(3, 14, 3, 8);
             var rows = new Control[] { Heading("1.  Plug the sensor into this PC with a USB cable"), boards, boardNote, driver,
-                Heading("2.  Firmware"), firmwareNote, retry, erase, install, bar, status, details, log };
+                Heading("2.  Firmware"), firmwareNote, retry, erase,
+                Heading("3.  Battery"), batteries, custom, batteryNote, install, bar, status, details, log };
             foreach (var c in rows)
             {
                 grid.RowStyles.Add(c == log ? new RowStyle(SizeType.Percent, 100) : new RowStyle(SizeType.AutoSize));
                 grid.Controls.Add(c);
             }
+            foreach (var pair in new[] { Tuple.Create("Full (V)", full), Tuple.Create("Empty (V)", empty), Tuple.Create("R1 (k)", r1), Tuple.Create("R2 (k)", r2) })
+            {
+                custom.Controls.Add(new Label { Text = pair.Item1, AutoSize = true, Margin = new Padding(3, 6, 0, 3) });
+                custom.Controls.Add(pair.Item2);
+                pair.Item2.TextChanged += (s, e) => UpdateControls();
+            }
+            batteries.Items.AddRange(new object[] { Battery.Leave, Battery.None, Battery.Pack, Battery.Cell, Battery.Custom("", "", "", "") });
+            batteries.SelectedIndex = 0;
+            batteries.SelectedIndexChanged += (s, e) => UpdateControls();
             Controls.Add(grid);
             Controls.Add(top);
             top.Controls.Add(other);
@@ -86,10 +102,11 @@ namespace HeartbeatFlasher
         {
             theme = t;
             BackColor = t.Back;
-            ForeColor = boards.ForeColor = log.ForeColor = t.Text;
-            boards.BackColor = log.BackColor = t.Field;
-            boards.Line = bar.Line = t.Line;
-            boards.Soft = t.Soft;
+            ForeColor = boards.ForeColor = batteries.ForeColor = log.ForeColor = t.Text;
+            boards.BackColor = batteries.BackColor = log.BackColor = t.Field;
+            foreach (var box in new[] { full, empty, r1, r2 }) { box.BackColor = t.Field; box.ForeColor = t.Text; }
+            boards.Line = batteries.Line = bar.Line = t.Line;
+            boards.Soft = batteries.Soft = t.Soft;
             bar.ForeColor = t.Button;
             driver.LinkColor = retry.LinkColor = t.Link;
             details.LinkColor = t.Soft;
@@ -158,8 +175,21 @@ namespace HeartbeatFlasher
             retry.Visible = f.Offline;
         }
 
+        /// <summary>The one that's picked. Its Problem says what's wrong with the numbers of a custom one.</summary>
+        Battery Chosen()
+        {
+            var b = (Battery)batteries.SelectedItem;
+            return b.IsCustom ? Battery.Custom(full.Text, empty.Text, r1.Text, r2.Text) : b;
+        }
+
         void UpdateControls()
         {
+            if (batteries.SelectedItem == null) return;     // still being made
+            var battery = Chosen();
+            custom.Visible = battery.IsCustom;
+            Say(batteryNote, (battery.IsCustom ? "R1 goes from battery + to IO35, R2 from IO35 to GND. " : "") + (battery.Problem ?? battery.Wiring), battery.Problem != null ? Tone.Bad : Tone.Soft);
+            batteries.Enabled = !busy;
+            foreach (var box in new[] { full, empty, r1, r2 }) box.ReadOnly = busy;
             var board = boards.SelectedItem as Board;
             boardNote.Text = missingDriver != null && boards.Items.Count == 0 ? "It's plugged in, but Windows has no driver for its " + missingDriver + "."
                 : boards.Items.Count == 0 ? "Nothing found yet. If it's plugged in, try another cable: some only charge."
@@ -169,7 +199,7 @@ namespace HeartbeatFlasher
             driver.Text = "Get the driver";
             boards.Enabled = erase.AutoCheck = erase.TabStop = !busy;    // Windows writes a disabled checkbox in black, dark or not
             erase.ForeColor = busy ? theme.ButtonOffText : theme.Text;
-            install.Enabled = !busy && firmware != null && board != null;
+            install.Enabled = !busy && firmware != null && board != null && battery.Problem == null;
             install.BackColor = install.Enabled ? theme.Button : theme.ButtonOff;
             install.ForeColor = install.Enabled ? Color.White : theme.ButtonOffText;
             Tint(boardNote);
@@ -181,6 +211,7 @@ namespace HeartbeatFlasher
         {
             var board = (Board)boards.SelectedItem;
             bool keep = !erase.Checked;
+            var battery = Chosen();
             if (!keep && MessageBox.Show(this, "This erases the settings, zones, Wi-Fi password and calibration on the sensor. Go on?", Text,
                 MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) != DialogResult.Yes) return;
             busy = true;
@@ -194,7 +225,7 @@ namespace HeartbeatFlasher
                 Log = line => BeginInvoke(new Action(() => AddLog(line))),
                 Progress = (what, percent) => BeginInvoke(new Action(() => { if (busy) ShowProgress(what, percent); })),
             };
-            InBackground(() => { flasher.Install(f, board.Port, keep); return true; }, ok => Finished(f), e =>
+            InBackground(() => { flasher.Install(f, board.Port, keep, battery); return true; }, ok => Finished(f), e =>
             {
                 busy = bar.Visible = false;
                 AddLog(e.ToString());
@@ -234,6 +265,9 @@ namespace HeartbeatFlasher
                     w.ShowFirmware(f); w.ShowBoards(board, null); 
                     w.Say(w.status, "The board didn't answer. Hold its BOOT button (on the back), click Install, and let go once it starts installing.", Tone.Bad);
                 },
+                ["7-one-cell"] = w => { w.ShowFirmware(f); w.ShowBoards(board, null); w.batteries.SelectedItem = Battery.Cell; },
+                ["8-custom"] = w => { w.ShowFirmware(f); w.ShowBoards(board, null); w.batteries.SelectedIndex = 4; },
+                ["9-custom-unsafe"] = w => { w.ShowFirmware(f); w.ShowBoards(board, null); w.batteries.SelectedIndex = 4; w.full.Text = "25.2"; w.Say(w.status, ""); },
             };
             foreach (var look in new[] { Theme.Light, Theme.Dark })
             foreach (var state in states)
@@ -262,7 +296,7 @@ namespace HeartbeatFlasher
             using (var watch = new Timer { Interval = 500 })
             {
                 bool half = false;
-                w.Load += (s, e) => { w.GetFirmware(); w.ShowBoards(new List<Board> { new Board { Port = port, Name = port, Likely = true } }, null); watch.Start(); };
+                w.Load += (s, e) => { w.batteries.SelectedItem = Battery.Cell; w.GetFirmware(); w.ShowBoards(new List<Board> { new Board { Port = port, Name = port, Likely = true } }, null); watch.Start(); };
                 watch.Tick += (s, e) =>
                 {
                     if (w.busy)

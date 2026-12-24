@@ -17,6 +17,8 @@ import time
 
 FLASH = 4 * 1024 * 1024
 NVS = slice(0x9000, 0xE000)
+NOTE = 0x3D0000
+WANTED = {"keep": b"battery_type = cell\n", "erase": b"battery_type = custom\nbattery_divider = 5.7\nbattery_full = 14.6\nbattery_empty = 11.2\n"}
 exe, qemu, out = (os.path.abspath(a) for a in sys.argv[1:4])
 os.makedirs(out, exist_ok=True)
 problems = []
@@ -52,7 +54,7 @@ def flash(name, window, results):
     folder = os.path.join(out, "downloads-" + name)
     log = os.path.join(out, "pictures", "real-log.txt") if window else os.path.join(out, name + ".log")
     command = [exe, "--test-window", url, os.path.join(out, "pictures"), folder] if window else \
-        [exe, "--port", url, "--emulated", "--erase", "--log", log, "--folder", folder]
+        [exe, "--port", url, "--emulated", "--erase", "--battery", "custom:14.6,11.2,47,10", "--log", log, "--folder", folder]
     try:
         code = subprocess.run(command, timeout=900).returncode
     except subprocess.TimeoutExpired:
@@ -80,6 +82,9 @@ for name, (code, text, firmware, image) in results.items():
     if code != 0 or firmware is None:
         continue
     now = bytearray(open(image, "rb").read())
+    note = now[NOTE:NOTE + 4096]
+    need(note.startswith(b"CYDHD-SETUP\0") and WANTED[name] in note, name + ": the battery is in the flash")
+    now[NOTE:NOTE + 4096] = b"\xFF" * 4096
     if name == "keep":
         need(now[NVS] == b"\x5A" * 0x5000, "keep: the settings weren't touched")
     else:
@@ -100,6 +105,13 @@ for name, (code, text, firmware, image) in results.items():
     started.wait(10)
     version = firmware[0x10130:0x10140].split(b"\0")[0].decode()
     need(re.search(r"Human Detector " + re.escape(version), said) and "Ready." in said, name + ": Human Detector %s starts" % version)
+    need("Settings from the flasher loaded" in said and "ignored" not in said, name + ": it takes the battery over")
+    need(open(image, "rb").read()[NOTE:NOTE + 4096] == b"\xFF" * 4096, name + ": and wipes it, so it's only used once")
+
+# A battery that would put too much voltage on the pin is refused before anything is written
+log = os.path.join(out, "unsafe.log")
+code = subprocess.run([exe, "--port", "COM77", "--battery", "custom:25.2,19.8,10,10", "--log", log], timeout=60).returncode
+need(code == 1, "an unsafe battery is refused")
 
 # Without a board on the port, it says so and doesn't pretend
 log = os.path.join(out, "nothing.log")

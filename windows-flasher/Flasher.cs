@@ -17,8 +17,9 @@ namespace HeartbeatFlasher
         // For the tests, which use an emulated ESP32: it's already in download mode, and can't change speed
         public bool Emulated;
 
-        public void Install(Firmware firmware, string port, bool keepSettings)
+        public void Install(Firmware firmware, string port, bool keepSettings, Battery battery)
         {
+            int noteAddress = battery.Changes ? firmware.NoteAddress() : 0;
             var pieces = firmware.Pieces(keepSettings);
             Progress("Getting Espressif's flashing tool...", -1);
             string esptool = Esptool.Find(p => Progress("Downloading Espressif's flashing tool (only the first time)...", p));
@@ -33,6 +34,12 @@ namespace HeartbeatFlasher
                     File.WriteAllBytes(file, firmware.Data.Skip(p.Address).Take(p.Length).ToArray());
                     files += " 0x" + p.Address.ToString("x") + " \"" + file + "\"";
                 }
+                if (battery.Changes)
+                {
+                    string file = Path.Combine(folder, "battery.bin");
+                    File.WriteAllBytes(file, battery.Note());
+                    files += " 0x" + noteAddress.ToString("x") + " \"" + file + "\"";
+                }
                 string write = " write-flash" + (keepSettings ? "" : " --erase-all") + files;
                 if (Emulated) { Try(esptool, Options(port, 115200, "no-reset", "no-reset") + write, firmware.Data.Length); return; }
                 try { Try(esptool, Options(port, 460800) + write, firmware.Data.Length); }
@@ -45,7 +52,7 @@ namespace HeartbeatFlasher
             finally { try { Directory.Delete(folder, true); } catch (IOException) { } catch (UnauthorizedAccessException) { } }
         }
 
-// Stub version 1 is the helper program esptool has loaded into ESP32s for years. The newer one doesn't
+        // Stub version 1 is the helper program esptool has loaded into ESP32s for years. The newer one doesn't
         // run in the emulator, so it couldn't be tested here.
         static string Options(string port, int baud, string before = "default-reset", string after = "hard-reset") =>
             "--chip esp32 --stub-version 1 --port " + port + " --baud " + baud + " --before " + before + " --after " + after;
