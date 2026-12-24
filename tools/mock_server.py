@@ -18,6 +18,7 @@ from urllib.parse import parse_qs, urlparse
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 START = time.time()
+RUNNING = {"version": "2.4.2"}  # an upload changes it
 
 SETTINGS = {
     "units": "ft", "range": "26.2 ft", "field_of_view": "60", "sensitivity": "normal", "smoothing": "medium",
@@ -64,7 +65,7 @@ def status():
             WIFI.update(state="connected", ip="192.168.1.57")
             w = dict(WIFI)
     return {
-        "version": "2.4.2", "built": "2026-12-23 21:05 UTC", "board": "ESP32-2432S028R",
+        "version": RUNNING["version"], "built": "2026-12-23 21:05 UTC", "board": "ESP32-2432S028R",
         "uptime": int(time.time() - START) + 3600, "heap": 142, "time": time.strftime("%Y-%m-%d %H:%M:%S"),
         "radar": {"ok": True, "rate": 10.0, "frames": 12345, "bad": 0, "drops": 0},
         "wifi": {"mode": SETTINGS["wifi"], "state": w["state"], "ssid": SETTINGS["wifi_ssid"], "ip": w["ip"],
@@ -206,6 +207,7 @@ class Handler(BaseHTTPRequestHandler):
             if err:
                 self.send(400, {"ok": False, "error": err})
             else:
+                RUNNING["version"] = version
                 self.send(200, {"ok": True, "version": version})
         else:
             self.send(404, "Not found", "text/plain")

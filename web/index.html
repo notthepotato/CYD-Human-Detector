@@ -104,6 +104,7 @@ a{color:var(--accent)}
       <div id="nets"></div>
       <div id="join" style="display:none">
         <div class="row"><label id="joinName"></label></div>
+        <div class="row" id="joinOther"><input type="text" id="joinSsid" aria-label="Network name" placeholder="Network name, exactly as it's written" maxlength="32" style="max-width:100%;flex:1" autocapitalize="off" autocorrect="off" spellcheck="false"></div>
         <div class="row"><input type="password" id="joinPw" placeholder="Password" style="max-width:100%;flex:1" autocomplete="off"></div>
         <div class="btns"><button class="b p" id="joinGo">Join</button><button class="b" id="joinCancel">Cancel</button></div>
       </div>
@@ -400,6 +401,7 @@ zc.onpointerdown=e=>{zc.setPointerCapture(e.pointerId);dragFrom=canvasPoint(e);d
 zc.onpointermove=e=>{if(!dragFrom)return;const p=canvasPoint(e);if(Math.hypot(p[0]-dragFrom[0],p[1]-dragFrom[1])<6)return;
   const a=toRadar(...dragFrom),b=toRadar(...p);if(!a||!b)return;
   drag={type:"ignore",x1:Math.round(Math.min(a[0],b[0])/10),x2:Math.round(Math.max(a[0],b[0])/10),y1:Math.round(Math.min(a[1],b[1])/10),y2:Math.round(Math.max(a[1],b[1])/10)}};
+zc.onpointercancel=()=>{drag=dragFrom=null};
 zc.onpointerup=e=>{const p=canvasPoint(e);
   if(drag){const z=drag;drag=null;dragFrom=null;
     if(z.x2-z.x1<20||z.y2-z.y1<20){toast("Too small: drag further",1);return}
@@ -426,14 +428,18 @@ let joinSsid="";
 async function scan(){
   $("#scan").disabled=true;$("#nets").innerHTML=`<p class="muted">Looking…</p>`;
   for(let i=0;i<20;i++){const r=await api("/api/scan"+(i?"":"?refresh=1")).catch(()=>({}));
-    if(r.networks){$("#nets").innerHTML=r.networks.length?r.networks.map(n=>`<div class="net" data-ssid="${esc(n.ssid)}">${bars(n.rssi)}<span class="name">${esc(n.ssid)}</span><small>${n.open?"open":"🔒"}</small></div>`).join(""):`<p class="muted">No networks found.</p>`;break}
+    if(r.networks){$("#nets").innerHTML=r.networks.length?r.networks.map(n=>`<div class="net" data-ssid="${esc(n.ssid)}">${bars(n.rssi)}<span class="name">${esc(n.ssid)}</span><small>${n.open?"open":"🔒"}</small></div>`).join(""):`<p class="muted">No networks found.</p>`;$("#nets").innerHTML+=`<div class="net" data-other><span class="name">Another network…</span><small>hidden name</small></div>`;break}
     await new Promise(r=>setTimeout(r,1000))}
   $("#scan").disabled=false}
 $("#scan").onclick=scan;
-$("#nets").onclick=e=>{const n=e.target.closest(".net");if(!n)return;joinSsid=n.dataset.ssid;$("#joinName").innerHTML=`Join <b>${esc(joinSsid)}</b>`;$("#join").style.display="";$("#joinPw").value="";$("#joinPw").focus()};
+$("#nets").onclick=e=>{const n=e.target.closest(".net");if(!n)return;
+  const other=n.dataset.other!=null;joinSsid=other?"":n.dataset.ssid;$("#joinName").innerHTML=other?"Join a network that hides its name":`Join <b>${esc(joinSsid)}</b>`;
+  $("#join").style.display="";$("#joinOther").style.display=other?"":"none";$("#joinMsg").textContent="";$("#joinSsid").value=$("#joinPw").value="";$(other?"#joinSsid":"#joinPw").focus()};
 $("#joinCancel").onclick=()=>$("#join").style.display="none";
 $("#joinGo").onclick=async()=>{
-  const msg=$("#joinMsg");const r=await api("/api/wifi",{ssid:joinSsid,password:$("#joinPw").value}).catch(()=>({error:"No connection"}));
+  const msg=$("#joinMsg");if($("#joinOther").style.display!="none")joinSsid=$("#joinSsid").value.trim();
+  if(!joinSsid){msg.innerHTML=`<span class="err">Type the network's name</span>`;return}
+  const r=await api("/api/wifi",{ssid:joinSsid,password:$("#joinPw").value}).catch(()=>({error:"No connection"}));
   if(!r.ok){msg.innerHTML=`<span class="err">${esc(r.error||"Didn't work")}</span>`;return}
   $("#join").style.display="none";msg.innerHTML=`<span class="muted">Joining ${esc(joinSsid)}… (the hotspot may drop for a moment)</span>`;
   const t0=Date.now();

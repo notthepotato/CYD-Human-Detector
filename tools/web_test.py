@@ -141,7 +141,18 @@ def main():
             page.fill("#joinPw", "short")
             page.click("#joinGo")
             page.wait_for_selector("#joinMsg .err", timeout=3000)  # too short a password
+            assert not page.is_visible("#joinSsid")
+            page.click(".net[data-other]")  # a hidden network: type its name
+            page.click("#joinGo")
+            page.wait_for_selector("#joinMsg .err", timeout=3000)
+            page.fill("#joinSsid", "Hidden & <b>")
+            page.fill("#joinPw", "secret123")
+            with page.expect_request("**/api/wifi") as sent:
+                page.click("#joinGo")
+            assert "Hidden" in sent.value.post_data, sent.value.post_data
+            wait_setting("wifi_ssid", lambda v: v == "Hidden & <b>")
             page.click(".net[data-ssid=Home]")
+            assert not page.is_visible("#joinSsid")
             page.fill("#joinPw", "secret123")
             page.click("#joinGo")
             page.wait_for_selector("#joinMsg .ok", timeout=15000)
