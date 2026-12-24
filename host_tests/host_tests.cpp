@@ -263,6 +263,9 @@ static void testSettings() {
     strcpy(a.timezone, "MST7");
     a.batteryDivider = 320;
     a.batteryCells = 4;
+    a.batteryType = BatteryType::Custom;
+    a.batteryFullMv = 14600;
+    a.batteryEmptyMv = 11200;
     a.batteryOffsetMv = -45;
     a.zones[0] = {ZoneType::Ignore, -120, 50, 30, 200};
     a.steadyFilter = 2;
@@ -360,8 +363,60 @@ static void testSettings() {
     off.batteryDivider = on.batteryDivider = now.batteryDivider = 200;
     on.battery = true;
     CHECK(updateOldSettings("battery = off\nbattery_divider = 2\n", off) && off.batteryDivider == 1100 && off.batteryCells == 0);
-    CHECK(updateOldSettings("battery = on\nbattery_divider = 2\n", on) && on.batteryDivider == 200 && on.batteryCells == 1);
-    CHECK(!updateOldSettings("battery_divider = 2\nbattery_cells = 7\n", now) && now.batteryDivider == 200);
+    CHECK(updateOldSettings("battery = on\nbattery_divider = 2\n", on) && on.batteryDivider == 200 && on.batteryType == BatteryType::Cell);
+    CHECK(!updateOldSettings("battery_type = lipo\nbattery_cells = 7\n", now) && now.batteryDivider == 200);
+    Settings pack, one, seven;  // saved by 2.9.0 and 2.10.0, with cells but no type
+    pack.battery = one.battery = true;
+    pack.batteryCells = 3, one.batteryCells = 1, seven.batteryCells = 7;
+    one.batteryDivider = 200;
+    updateOldSettings("battery_cells = 3\n", pack), updateOldSettings("battery_cells = 1\n", one), updateOldSettings("battery_cells = 7\n", seven);
+    CHECK(pack.batteryType == BatteryType::Lipo && pack.batteryCells == 3 && pack.batteryDivider == 1100);
+    CHECK(one.batteryType == BatteryType::Cell && one.batteryDivider == 200);
+    CHECK(seven.batteryType == BatteryType::Lipo && seven.batteryCells == 0);
+  }
+  {  // Another battery brings its divider along, unless the next line says otherwise.
+    Settings b;
+    b.batteryOffsetMv = 120;
+    CHECK(line("battery_type = lipo", b) == ConfigLine::Applied && b.batteryOffsetMv == 120);  // no change
+    CHECK(line("battery_type = cell", b) == ConfigLine::Applied && b.batteryDivider == 200 && b.batteryOffsetMv == 0);
+    CHECK(line("battery_type = Custom", b) == ConfigLine::Applied && b.batteryDivider == 200);
+    CHECK(line("battery_full = 14.6", b) == ConfigLine::Applied && b.batteryFullMv == 14600);
+    CHECK(line("battery_empty = 11.2", b) == ConfigLine::Applied && b.batteryEmptyMv == 11200);
+    CHECK(line("battery_full = 61", b) == ConfigLine::Error && line("battery_full = x", b) == ConfigLine::Error);
+    CHECK(line("battery_type = nimh", b) == ConfigLine::Error && b.batteryType == BatteryType::Custom);
+    CHECK(batteryProblem(b) != nullptr);  // 14.6 V over 2: 7.3 V on the pin
+    CHECK(line("battery_divider = 11", b) == ConfigLine::Applied && !batteryProblem(b));
+    CHECK(batteryLevel(b, 14.6f) == 100 && batteryLevel(b, 12.9f) == 50 && batteryLevel(b, 11.0f) == 0);
+    b.batteryEmptyMv = 14600;
+    CHECK(batteryProblem(b) != nullptr && batteryLevel(b, 14.0f) == 0);
+    Settings c;
+    CHECK(!batteryProblem(c));
+    c.batteryCells = 7;
+    CHECK(!batteryProblem(c));
+    c.batteryDivider = 200;
+    CHECK(batteryProblem(c) != nullptr);  // a pack on one cell's resistors
+    setBatteryType(c, BatteryType::Cell);
+    CHECK(!batteryProblem(c) && batteryLevel(c, 3.8f) == 50 && batteryLevel(c, 4.2f) == 100);
+    c.batteryDivider = 100;
+    CHECK(batteryProblem(c) != nullptr);  // straight to the pin
+  }
+  {  // What Heartbeat-Flasher.exe leaves for the first start
+    const char* const text = "battery = on\nbattery_type = cell\n";
+    uint8_t note[kSetupNoteMax];
+    memset(note, 0xFF, sizeof(note));
+    char got[kSetupNoteMax];
+    CHECK(!readSetupNote(note, sizeof(note), got, sizeof(got)));  // erased flash
+    memset(note, 0, 24);
+    memcpy(note, "CYDHD-SETUP", 11);
+    const uint32_t size = strlen(text), hash = textHash(text, size);
+    for (int i = 0; i < 4; i++) note[16 + i] = size >> (8 * i), note[20 + i] = hash >> (8 * i);
+    memcpy(note + 24, text, size);
+    CHECK(readSetupNote(note, sizeof(note), got, sizeof(got)) && !strcmp(got, text));
+    note[30] ^= 1;
+    CHECK(!readSetupNote(note, sizeof(note), got, sizeof(got)));  // damaged
+    note[30] ^= 1;
+    note[18] = 0xFF;
+    CHECK(!readSetupNote(note, sizeof(note), got, sizeof(got)));  // a length that can't be
   }
   CHECK(line("battery_offset = -0.05", s) == ConfigLine::Applied && s.batteryOffsetMv == -50);
   CHECK(line("zone1 = alert, 50, 400, -50, 100", s) == ConfigLine::Applied);  // corners in any order

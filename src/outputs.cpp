@@ -64,6 +64,7 @@ uint32_t gBatSampleMs = 0;
 float gBatMv = 0;  // smoothed pin millivolts
 bool gBatValid = false;
 int gBatPercent = 0;
+int gBatHigh = 0;  // samples in a row with too much on the pin
 float gBatVolts = 0;
 
 }  // namespace
@@ -128,6 +129,7 @@ void pollBattery(const Settings& s, uint32_t nowMs) {
   if (!s.battery) {
     gBatValid = false;
     gBatMv = 0;
+    gBatHigh = 0;
     return;
   }
   if (nowMs - gBatSampleMs < 250) return;
@@ -135,13 +137,16 @@ void pollBattery(const Settings& s, uint32_t nowMs) {
   uint32_t sum = 0;
   for (int i = 0; i < 8; i++) sum += analogReadMilliVolts(Pin::BatteryAdc);
   float mv = sum / 8.0f;
+  gBatHigh = mv < kPinMax * 1000 ? 0 : (gBatHigh < 100 ? gBatHigh + 1 : gBatHigh);
   gBatMv = gBatMv <= 0 ? mv : gBatMv + (mv - gBatMv) * 0.1f;  // smooth over a few seconds
   gBatVolts = ::batteryVolts((uint32_t)gBatMv, s.batteryDivider, s.batteryOffsetMv);
-  gBatPercent = ::batteryPercent(gBatVolts, batteryCells(gBatVolts, s.batteryCells));
-  gBatValid = gBatMv > 100;  // nothing connected reads ~0
+  gBatPercent = batteryLevel(s, gBatVolts);
+  gBatValid = gBatMv > 100 &&  // nothing connected reads ~0
+              (s.batteryType != BatteryType::Custom || s.batteryFullMv > s.batteryEmptyMv);
 }
 
 bool batteryValid() { return gBatValid; }
+bool batteryTooHigh() { return gBatHigh >= 8; }
 float batteryVolts() { return gBatVolts; }
 int batteryPercent() { return gBatValid ? gBatPercent : 0; }
 

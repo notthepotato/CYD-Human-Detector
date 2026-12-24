@@ -13,6 +13,7 @@
 //   Hold BOOT 3 s       touch calibration
 #include <Arduino.h>
 #include <Preferences.h>
+#include <esp_partition.h>
 #include <esp_random.h>
 #include <esp_timer.h>
 #include <math.h>
@@ -549,6 +550,16 @@ void updateLed(uint32_t now) {
 
 void warnAboutBattery(uint32_t now) {
   static BatteryWarning warning;
+  static uint32_t tooHighMs = 0;
+  if (outputs::batteryTooHigh()) {
+    if (tooHighMs && now - tooHighMs < 5000) return;
+    tooHighMs = now;
+    gUi.notice("UNPLUG THE BATTERY", "Too many volts on IO35", now);
+    if (!gSettings.quietAt(net::minuteOfDay())) outputs::beep(gSettings, 5);
+    gLastActivityMs = now;
+    Serial.println("Battery: too many volts on IO35. Unplug it and check the divider.");
+    return;
+  }
   const auto event = warning.update(outputs::batteryValid(), outputs::batteryPercent(), now);
   if (event == BatteryWarning::Event::None) return;
   const bool empty = event == BatteryWarning::Event::Empty;
@@ -775,6 +786,24 @@ void render(uint32_t now) {
   gForceFull = false;
 }
 
+// The battery chosen in Heartbeat-Flasher.exe, on the first start after it. Returns where it was, to be
+// erased once it's saved.
+const esp_partition_t* readSetup() {
+  const esp_partition_t* p = esp_partition_find_first(ESP_PARTITION_TYPE_DATA, ESP_PARTITION_SUBTYPE_DATA_SPIFFS, nullptr);
+  uint8_t* note = (uint8_t*)gText;
+  char text[kSetupNoteMax];
+  if (!p || esp_partition_read(p, 0, note, kSetupNoteMax) != ESP_OK || !readSetupNote(note, kSetupNoteMax, text, sizeof(text))) {
+    return nullptr;
+  }
+  int line = 0;
+  char why[80] = "";
+  if (int errors = applyConfigText(text, gSettings, &line, why, sizeof(why))) {
+    Serial.printf("From the flasher: %d line(s) ignored; line %d: %s\n", errors, line, why);
+  }
+  Serial.println("Settings from the flasher loaded");
+  return p;
+}
+
 }  // namespace
 
 void setup() {
@@ -830,7 +859,10 @@ void setup() {
     }
     gSdUpdate = storage::findUpdate();
   }
+  const esp_partition_t* setup = readSetup();
+  if (setup) changed = true;
   if (changed) saveSettings();
+  if (setup) esp_partition_erase_range(setup, 0, 4096);  // only now that they're saved
   gApplied = gSettings;
   gTrackerCfg = trackerConfigFrom(gSettings);
 
@@ -861,6 +893,8 @@ void setup() {
   if (configErrors) {
     snprintf(configLine, sizeof(configLine), "config.txt line %d: %s", line, why);
     lines[n++] = {configLine, view::Tone::Warning};
+  } else if (gSettings.battery && batteryProblem(gSettings)) {
+    lines[n++] = {"Battery settings are unsafe: see Settings", view::Tone::Warning};
   } else if (configTooBig) {
     lines[n++] = {"config.txt is too big: not used", view::Tone::Warning};
   } else if (configLoaded) {

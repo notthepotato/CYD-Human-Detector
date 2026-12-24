@@ -28,7 +28,7 @@ SETTINGS = {
     "led_invert": "off", "log": "on", "quiet_hours": "off", "quiet_from": "22:00", "quiet_to": "07:00", "brightness": "100", "dim_after": "0", "dim_brightness": "10",
     "theme": "green", "trails": "on", "rotation": "1", "invert_colors": "off", "wifi": "hotspot",
     "wifi_ssid": "", "hostname": "humandetector", "timezone": "pacific", "mqtt": "off", "mqtt_host": "", "mqtt_port": "1883", "mqtt_user": "", "battery": "on",
-    "battery_divider": "11", "battery_cells": "auto", "battery_offset": "0", "zone1": "ignore, 120, 180, 220, 280", "zone2": "off",
+    "battery_type": "lipo", "battery_full": "8.4", "battery_empty": "6.6", "battery_divider": "11", "battery_cells": "auto", "battery_offset": "0", "zone1": "ignore, 120, 180, 220, 280", "zone2": "off",
     "zone3": "off", "zone4": "off",
 }
 SECRETS = {"wifi_password": "", "web_password": "", "mqtt_password": "", "hotspot_password": "k7mvq2xa"}
@@ -72,7 +72,7 @@ def status():
                  "rssi": -58, "hotspot": w["state"] != "connected", "hotspotName": "HumanDetector-3F2A",
                  "clients": 1, "host": SETTINGS["hostname"], "passwordSet": bool(SECRETS["wifi_password"]),
                  "webPasswordSet": bool(SECRETS["web_password"])},
-        "battery": {"on": SETTINGS["battery"] == "on", "valid": True, "volts": 23.52, "percent": 74},
+        "battery": {"on": SETTINGS["battery"] == "on", "valid": True, "volts": 23.52, "percent": 74, "problem": ""},
         "sd": {"card": True, "logging": True, "update": ""},
         "visits": 2, "present": True, "history": HISTORY,
     }
@@ -179,6 +179,8 @@ class Handler(BaseHTTPRequestHandler):
                         SETTINGS[k] = v
                         if k == "filter" and v in LEVELS:
                             SETTINGS.update(zip(FILTER_KEYS, LEVELS[v]))
+                        elif k == "battery_type":
+                            SETTINGS["battery_divider"] = {"lipo": "11", "cell": "2"}.get(v, SETTINGS["battery_divider"])
                         elif k in FILTER_KEYS:
                             SETTINGS["filter"] = "custom"
                 else:

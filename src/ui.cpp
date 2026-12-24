@@ -48,7 +48,7 @@ enum RowId : uint8_t {
   // wifi
   R_WifiMode, R_WifiStatus, R_WebAddress, R_ShowQr, R_HomeNetwork, R_WifiHelp, R_ForgetWifi, R_NewHotspotPw,
   // battery
-  R_BatteryOn, R_BatteryReading, R_BatteryAdjust, R_BatteryDivider, R_BatteryCells, R_BatteryHelp,
+  R_BatteryOn, R_BatteryType, R_BatteryProblem, R_BatteryFull, R_BatteryEmpty, R_BatteryReading, R_BatteryAdjust, R_BatteryDivider, R_BatteryCells, R_BatteryHelp,
   // activity
   R_Visit, R_ClearHistory,
   // updates
@@ -73,6 +73,7 @@ const char* const kSteadyNames[] = {"Off", "Normal", "Strong"};
 const char* const kLevelNames[] = {"Low", "Medium", "High"};
 const char* const kLedModeNames[] = {"Off", "Alert", "Status", "Solid"};
 const char* const kWifiModeNames[] = {"Off", "Hotspot", "Home"};
+const char* const kBatteryLabels[] = {"12/24 V", "3.7 V cell", "Custom"};
 const char* const kThemeLabels[] = {"Green", "Blue", "Amber"};
 const char* const kLedColorLabels[] = {"Red", "Green", "Blue", "Yellow", "White", "Purple", "Cyan"};
 const uint16_t kDimChoices[] = {0, 15, 30, 60, 120, 300, 600, 1800};
@@ -461,26 +462,42 @@ int Ui::buildRows(const Status& st, Row* rows) const {
     case Page::Battery:
       toggle(R_BatteryOn, "Battery gauge", s.battery);
       if (s.battery) {
+        add(Kind::Choice, R_BatteryType, "Battery", kBatteryLabels[(int)s.batteryType % 3]);
+        if (const char* problem = batteryProblem(s)) add(Kind::Text, R_BatteryProblem, problem).bad = true;
         if (st.batteryReading) {
           snprintf(v, sizeof(v), "%.2f V  %d%%", st.batteryVolts, st.batteryPercent);
         } else {
           snprintf(v, sizeof(v), "No reading");
         }
-        add(Kind::Info, R_BatteryReading, "Battery", v);
+        add(Kind::Info, R_BatteryReading, "Reading", v);
         snprintf(v, sizeof(v), "%.2f V", st.batteryVolts);
         add(Kind::Number, R_BatteryAdjust, "Match multimeter", v);
         snprintf(v, sizeof(v), "%.2f", s.batteryDivider / 100.0f);
         add(Kind::Number, R_BatteryDivider, "Divider ratio", v);
-        if (s.batteryCells) {
-          snprintf(v, sizeof(v), "%u", s.batteryCells);
-        } else if (st.batteryReading) {
-          snprintf(v, sizeof(v), "Auto: %d", batteryCells(st.batteryVolts, 0));
-        } else {
-          snprintf(v, sizeof(v), "Auto");
+        if (s.batteryType == BatteryType::Lipo) {
+          if (s.batteryCells) {
+            snprintf(v, sizeof(v), "%u", s.batteryCells);
+          } else if (st.batteryReading) {
+            snprintf(v, sizeof(v), "Auto: %d", batteryCells(st.batteryVolts, 0));
+          } else {
+            snprintf(v, sizeof(v), "Auto");
+          }
+          add(Kind::Number, R_BatteryCells, "LiPo cells", v);
+        } else if (s.batteryType == BatteryType::Custom) {
+          snprintf(v, sizeof(v), "%.2f V", s.batteryFullMv / 1000.0f);
+          add(Kind::Number, R_BatteryFull, "Full at", v);
+          snprintf(v, sizeof(v), "%.2f V", s.batteryEmptyMv / 1000.0f);
+          add(Kind::Number, R_BatteryEmpty, "Empty at", v);
         }
-        add(Kind::Number, R_BatteryCells, "LiPo cells", v);
+        static const char* const kHelp[] = {
+            "Battery + to R1 (10k) to IO35 on P3, then R2 (1k) to GND: ratio 11, for up to 30 V.",
+            "Battery + to R1 (10k) to IO35 on P3, then R2 (10k) to GND: ratio 2, for one cell only.",
+            "Battery + to R1 to IO35 on P3, then R2 to GND. The ratio is (R1 + R2) / R2. IO35 must stay under 2.9 V.",
+        };
+        add(Kind::Text, R_BatteryHelp, kHelp[(int)s.batteryType % 3]);
+      } else {
+        add(Kind::Text, R_BatteryHelp, "Shows how full the battery is. It needs two resistors: turn it on to see which.");
       }
-      add(Kind::Text, R_BatteryHelp, "Battery + to R1 (10k) to IO35 on P3, then R2 (1k) to GND: ratio 11, for up to 30 V.");
       break;
 
     case Page::Activity:
@@ -703,6 +720,9 @@ void Ui::activate(const Row& row, int delta, uint32_t nowMs) {
     case R_BatteryOn: s.battery = !s.battery; break;
     case R_BatteryAdjust: s.batteryOffsetMv = (int16_t)clampInt(s.batteryOffsetMv + (s.batteryDivider >= 500 ? 50 : 10) * delta, -2000, 2000); break;
     case R_BatteryCells: s.batteryCells = (uint8_t)clampInt(s.batteryCells + delta, 0, 7); break;
+    case R_BatteryType: setBatteryType(s, (BatteryType)cycle((int)s.batteryType, delta, 3)); break;
+    case R_BatteryFull: s.batteryFullMv = (uint16_t)clampInt(s.batteryFullMv + 50 * delta, 500, 60000); break;
+    case R_BatteryEmpty: s.batteryEmptyMv = (uint16_t)clampInt(s.batteryEmptyMv + 50 * delta, 500, 60000); break;
     case R_BatteryDivider: s.batteryDivider = (uint16_t)clampInt(s.batteryDivider + 5 * delta, 100, 2000); break;
 
     // activity
@@ -1177,7 +1197,7 @@ void Ui::drawList(Canvas8& c, const Status& st) {
         }
         char buf[64];
         snprintf(buf, sizeof(buf), "%.*s", take, p);
-        c.small(buf, 12, y + 5 + line * 9 + (len <= maxChars && line == 0 ? 10 : 0), TextDim);
+        c.small(buf, 12, y + 5 + line * 9 + (len <= maxChars && line == 0 ? 10 : 0), r.bad ? Red : TextDim);
         p += take;
         while (*p == ' ') p++;
         line++;

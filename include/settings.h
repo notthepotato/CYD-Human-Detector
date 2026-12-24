@@ -42,6 +42,7 @@ constexpr int kFilterLevels = 7;
 const char* filterLevelName(FilterLevel level);  // "off", "low", ...
 
 enum class WifiMode : uint8_t { Off, Hotspot, Home };
+enum class BatteryType : uint8_t { Lipo, Cell, Custom };
 enum class LedMode : uint8_t { Off, Alert, Status, Solid };
 
 constexpr int kLedColors = 7;
@@ -119,8 +120,11 @@ struct Settings {
 
   // Battery (a voltage divider into IO35)
   bool battery = false;
+  BatteryType batteryType = BatteryType::Lipo;  // a LiPo pack, one 3.7 V cell, or anything else
   uint16_t batteryDivider = 1100;  // (R1 + R2) / R2 x 100: 10k over 1k, for up to 30 V
-  uint8_t batteryCells = 0;       // LiPo cells in series (1..7), 0 = a 12 V or 24 V pack: tell by the voltage
+  uint8_t batteryCells = 0;       // Lipo: cells in series (1..7), 0 = a 12 V or 24 V pack: tell by the voltage
+  uint16_t batteryFullMv = 8400;  // Custom: the whole battery's voltage, full and empty
+  uint16_t batteryEmptyMv = 6600;
   int16_t batteryOffsetMv = 0;    // calibration: added to the measured battery voltage
 
   Zone zones[kMaxZones];
@@ -128,9 +132,12 @@ struct Settings {
   bool hasAlertZones() const;
 };
 
+// Another battery: also sets the divider that suits it (for Custom it stays), and clears the calibration.
+void setBatteryType(Settings& settings, BatteryType type);
+
 // After loading settings saved by an older version. Before 2.9.0 the battery gauge was for one cell
 // on two equal resistors: one that's in use stays that way, one that's off gets the new defaults.
-// True if it changed something.
+// Before 2.11.0 there was no battery type. True if it changed something.
 bool updateOldSettings(const char* savedText, Settings& settings);
 
 // The level the filters are at now: the one picked, or Custom if any of its filters was changed.
@@ -158,7 +165,13 @@ enum : uint8_t {
   kFormatComments = 1,  // config.txt: explain each setting
   kFormatSecrets = 2,   // include passwords (the copy in flash only)
 };
-constexpr size_t kConfigTextMax = 7168;  // room for the longest config.txt, with some to spare
+// Settings that Heartbeat-Flasher.exe left for the first start, in the flash's "spiffs" partition, which is
+// otherwise unused: "CYDHD-SETUP" (16 bytes), the text's length and its textHash() (4 bytes each), and
+// then config.txt lines. False if there are none.
+constexpr size_t kSetupNoteMax = 1024;
+bool readSetupNote(const uint8_t* data, size_t len, char* text, size_t textLen);
+
+constexpr size_t kConfigTextMax = 7680;  // room for the longest config.txt, with some to spare
 // All settings as config.txt text. Returns the length written (always NUL-terminated), or the
 // length needed if `out` is too small.
 size_t formatSettings(const Settings& settings, uint8_t flags, char* out, size_t outLen);

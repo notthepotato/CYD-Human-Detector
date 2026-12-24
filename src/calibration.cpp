@@ -118,6 +118,37 @@ int batteryPercent(float volts, int cells) {
 
 int batteryCells(float volts, int setting) { return setting > 0 ? setting : (volts < 13.2f ? 3 : 6); }
 
+int batteryLevel(const Settings& s, float volts) {
+  switch (s.batteryType) {
+    case BatteryType::Cell:
+      return batteryPercent(volts, 1);
+    case BatteryType::Custom: {
+      const float full = s.batteryFullMv / 1000.0f, empty = s.batteryEmptyMv / 1000.0f;
+      if (full <= empty) return 0;
+      const float p = (volts - empty) / (full - empty) * 100;
+      return p <= 0 ? 0 : (p >= 100 ? 100 : (int)lroundf(p));
+    }
+    default:
+      return batteryPercent(volts, batteryCells(volts, s.batteryCells));
+  }
+}
+
+float batteryFullVolts(const Settings& s) {
+  if (s.batteryType == BatteryType::Custom) return s.batteryFullMv / 1000.0f;
+  if (s.batteryType == BatteryType::Cell) return 4.2f;
+  return 4.2f * (s.batteryCells ? s.batteryCells : 6);
+}
+
+const char* batteryProblem(const Settings& s) {
+  if (s.batteryType == BatteryType::Custom && s.batteryFullMv <= s.batteryEmptyMv) {
+    return "The full voltage has to be higher than the empty one.";
+  }
+  if (batteryFullVolts(s) / (s.batteryDivider / 100.0f) > kPinPlannedMax) {
+    return "DON'T CONNECT IT: with this divider, a full battery is too much for IO35 and can destroy the board.";
+  }
+  return nullptr;
+}
+
 BatteryWarning::Event BatteryWarning::update(bool valid, int percent, uint32_t nowMs) {
   if (!valid || !started_) {
     aboveLowMs_ = aboveEmptyMs_ = nowMs;

@@ -14,7 +14,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#define FW_VERSION "2.10.0"
+#define FW_VERSION "2.11.0"
 #define FW_BOARD "ESP32-2432S028R"
 
 struct FirmwareTag {

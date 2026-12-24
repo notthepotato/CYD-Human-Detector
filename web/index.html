@@ -305,7 +305,10 @@ const FORM=[
   ["invert_colors","Invert colors","bool","Colors look like a photo negative? Some boards need this"]]],
  ["Battery",[
   ["battery","Battery gauge","bool","Through a voltage divider into IO35 (P3)"],
-  ["battery_divider","Divider ratio","num",1,20,"(R1 + R2) / R2: 11 for 10k and 1k",.05,""],
+  ["battery_type","Battery","sel",["lipo","cell","custom"],"This also sets the usual divider for it",["12 V or 24 V LiPo pack","One 3.7 V cell","Custom"]],
+  ["battery_full","Full at (volts)","text","The whole battery, fully charged",5],
+  ["battery_empty","Empty at (volts)","text","Where it should be charged again. The warning comes a little earlier",5],
+  ["battery_divider","Divider ratio","num",1,20,"(R1 + R2) / R2. LiPo pack: 11 (10k and 1k). One cell: 2 (two of 10k)",.05,""],
   ["battery_cells","LiPo cells","sel",["auto","1","2","3","4","5","6","7"],"Automatic: a 12 V pack is 3 cells, a 24 V one 6",["Automatic","1","2","3","4","5","6","7"]],
   ["battery_offset","Calibration","num",-2,2,"Volts added to the reading, to match a multimeter",.01," V"]]],
  ["Network",[
@@ -338,9 +341,10 @@ function control(f){
   return row(`<input type="range" data-k="${k}" min="${f[3]}" max="${f[4]}" step="${step}" value="${parseFloat(v)}" data-unit="${unit}"><span class="v" data-for="${k}">${parseFloat(v)}${unit}</span>`)}
 // Later changes are put in place, one row at a time: rebuilding it all would drop a slider that's being
 // dragged and close a list that's open.
+function shown(f){const t=S.battery_type;return f[0]=="battery_cells"?t=="lipo":f[0]=="battery_full"||f[0]=="battery_empty"?t=="custom":true}
 function buildForm(force){
   const f=$("#form"),n=document.createElement("div");
-  n.innerHTML=FORM.map(([g,items])=>`<div class="card"><h2>${g}</h2>${items.map(control).join("")}${g=="Alerts & LED"?`<div class="btns"><button class="b" data-act="test_beep">Test beep</button></div>`:""}${g.startsWith("Home")?`<p class="muted" id="mqttState"></p>`:""}</div>`).join("");
+  n.innerHTML=FORM.map(([g,items])=>`<div class="card"><h2>${g}</h2>${items.filter(shown).map(control).join("")}${g=="Alerts & LED"?`<div class="btns"><button class="b" data-act="test_beep">Test beep</button></div>`:""}${g.startsWith("Home")?`<p class="muted" id="mqttState"></p>`:""}${g=="Battery"?`<p class="err" id="battState"></p>`:""}</div>`).join("");
   const was=f.querySelectorAll(".row"),now=n.querySelectorAll(".row");
   if(was.length!=now.length){f.replaceChildren(...n.children);bindInputs(f)}
   else now.forEach((b,i)=>{const a=was[i],x=a.querySelector("[data-k]"),y=b.querySelector("[data-k]");
@@ -350,7 +354,7 @@ function buildForm(force){
     if(x.type=="checkbox")x.checked=y.checked;else if(x.value!=y.value)x.value=y.value;
     const v=a.querySelector("[data-for]");if(v)v.textContent=b.querySelector("[data-for]").textContent});
   syncLiveToggles()}
-function showMqtt(){const p=$("#mqttState");if(p&&status)p.textContent="Now: "+(status.mqtt||"Off")}
+function showMqtt(){const b=$("#battState");if(b&&status)b.textContent=status.battery.problem||"";const p=$("#mqttState");if(p&&status)p.textContent="Now: "+(status.mqtt||"Off")}
 function syncLiveToggles(){showMqtt();$$('#live [data-k]').forEach(i=>i.checked=S[i.dataset.k]=="on")}
 function valueOf(i){if(i.type=="checkbox")return i.checked?"on":"off";if(i.dataset.dist!=null)return i.value+(feet?" ft":" m");return i.value}
 // A filter level changes several settings, and changing one of those makes it Custom: fetch them again.
@@ -359,7 +363,7 @@ async function reloadSettings(){const s=await api("/api/settings").catch(()=>nul
 async function save(k,v){
   const old=S[k];S[k]=v;
   const r=await api("/api/settings",{[k]:v}).catch(()=>({error:"No connection"}));
-  if(r.ok){toast("Saved");if(k=="units"){feet=v=="ft";buildForm()}if(k+"_set" in S)S[k+"_set"]=!!v;if(k.startsWith("mqtt"))setTimeout(refreshStatus,2500);if(FILTERS.includes(k))setTimeout(reloadSettings,500)}
+  if(r.ok){toast("Saved");if(k=="units"){feet=v=="ft";buildForm()}if(k+"_set" in S)S[k+"_set"]=!!v;if(k.startsWith("mqtt"))setTimeout(refreshStatus,2500);if(FILTERS.includes(k)||k=="battery_type")setTimeout(reloadSettings,500);if(k.startsWith("battery"))setTimeout(async()=>{await refreshStatus();if(S.battery=="on"&&status.battery.problem)toast(status.battery.problem,1)},500)}
   else{S[k]=old;toast((r.errors&&r.errors[k])||r.error||"Not saved",1);buildForm(true)}}
 function bindInputs(root){
   root.querySelectorAll("[data-k]").forEach(i=>{

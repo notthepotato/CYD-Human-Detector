@@ -22,5 +22,6 @@ void pollBattery(const Settings& settings, uint32_t nowMs);
 bool batteryValid();
 float batteryVolts();
 int batteryPercent();
+bool batteryTooHigh();  // more on IO35 than it can take, for the last few seconds
 
 }  // namespace outputs

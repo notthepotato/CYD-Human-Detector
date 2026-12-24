@@ -139,6 +139,7 @@ class Ui {
     char value[48] = "";
     bool enabled = true;
     const char* text = nullptr;  // Kind::Text: the help text
+    bool bad = false;            // ... which is a warning
   };
   static constexpr int kMaxRows = 24;
   enum class Part : uint8_t { None, Back, Row, Minus, Plus, DialogNo, DialogYes, Gear, Dot, Add, Type, Delete, Fan, Left, Right };

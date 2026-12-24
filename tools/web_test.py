@@ -117,6 +117,25 @@ def main():
             page.locator("input[data-k=quiet_from]").dispatch_event("change")
             wait_setting("quiet_from", lambda v: v == "21:30")
 
+            # Another battery: its own rows and divider, and a loud no to what would burn the pin.
+            assert not page.query_selector("[data-k=battery_full]")
+            if settings()["battery"] != "on":
+                page.click("input[data-k=battery] + i")
+            page.select_option("select[data-k=battery_type]", "cell")
+            wait_setting("battery_divider", lambda v: v == "2")
+            page.wait_for_selector("[data-k=battery_cells]", state="detached", timeout=4000)
+            page.select_option("select[data-k=battery_type]", "custom")
+            page.fill("[data-k=battery_full]", "14.6")
+            page.locator("[data-k=battery_full]").dispatch_event("change")
+            wait_setting("battery_full", lambda v: v == "14.6")
+            if DEVICE:
+                page.wait_for_function("document.querySelector('#battState').textContent.includes('IO35')", timeout=5000)
+            page.locator("select[data-k=battery_type]").scroll_into_view_if_needed()
+            time.sleep(0.4)
+            shot(page, "battery")
+            page.select_option("select[data-k=battery_type]", "lipo")
+            wait_setting("battery_divider", lambda v: v == "11")
+
             page.click("nav button[data-s=zones]")
             time.sleep(0.5)
             box = page.locator("#zcanvas").bounding_box()

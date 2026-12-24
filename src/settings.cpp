@@ -160,6 +160,7 @@ const char* const kFilterNames[kFilterLevels] = {"off", "low", "medium", "high",
 const char* const kLevels[] = {"low", "medium", "high"};
 const char* const kLedModes[] = {"off", "alert", "status", "solid"};
 const char* const kWifiModes[] = {"off", "hotspot", "home"};
+const char* const kBatteryTypes[] = {"lipo", "cell", "custom"};
 const char* const kZoneTypes[] = {"off", "ignore", "alert"};
 const char* const kThemeNames[kThemes] = {"green", "blue", "amber"};
 const char* const kLedNames[kLedColors] = {"red", "green", "blue", "yellow", "white", "purple", "cyan"};
@@ -271,12 +272,18 @@ const KeyInfo kKeys[] = {
     {"battery", "\n# ---------------------------------------------------------------- battery\n"
                 "\n"
                 "# Show the battery level, measured through a voltage divider into IO35 (on / off).\n"
-                "# battery_divider = (R1 + R2) / R2: 11 for 10k and 1k (up to 30 V).\n"
-                "# battery_cells: LiPo cells in series, for the percentage and the low battery warning:\n"
+                "# battery_type: lipo (a 12 V or 24 V pack), cell (one 3.7 V lithium cell) or custom.\n"
+                "# battery_divider = (R1 + R2) / R2: 11 for 10k and 1k (up to 30 V), 2 for two equal ones\n"
+                "# (one cell). IO35 can't take more than 3 V: check it before connecting another battery.\n"
+                "# battery_cells: for lipo, cells in series, for the percentage and the low battery warning:\n"
                 "# auto (12 V pack = 3 cells, 24 V pack = 6), or 1 to 7.\n"
+                "# battery_full, battery_empty: for custom, the whole battery's volts.\n"
                 "# battery_offset: volts added to the reading, to match a multimeter.\n", false},
+    {"battery_type", nullptr, false},
     {"battery_divider", nullptr, false},
     {"battery_cells", nullptr, false},
+    {"battery_full", nullptr, false},
+    {"battery_empty", nullptr, false},
     {"battery_offset", nullptr, false},
     {"zone1", "\n# ---------------------------------------------------------------- zones\n"
               "\n"
@@ -747,6 +754,19 @@ ConfigLine applySetting(const char* key, const char* value, Settings& s, char* w
   } else if (equalsNoCase(key, "battery")) {
     if (!parseOnOff(value, on)) return fail(why, whyLen, "battery: on or off");
     s.battery = on;
+  } else if (equalsNoCase(key, "battery_type")) {
+    int type = -1;
+    for (int i = 0; i < 3; i++) {
+      if (equalsNoCase(value, kBatteryTypes[i])) type = i;
+    }
+    if (type < 0) return fail(why, whyLen, "battery_type: lipo, cell or custom");
+    if (type != (int)s.batteryType) setBatteryType(s, (BatteryType)type);
+  } else if (equalsNoCase(key, "battery_full") || equalsNoCase(key, "battery_empty")) {
+    const bool full = equalsNoCase(key, "battery_full");
+    if (!parseDouble(value, 0.5, 60, d)) {
+      return fail(why, whyLen, full ? "battery_full: 0.5 to 60 volts" : "battery_empty: 0.5 to 60 volts");
+    }
+    (full ? s.batteryFullMv : s.batteryEmptyMv) = (uint16_t)lround(d * 1000);
   } else if (equalsNoCase(key, "battery_divider")) {
     if (!parseDouble(value, 1, 20, d)) return fail(why, whyLen, "battery_divider: 1 to 20");
     s.batteryDivider = (uint16_t)(d * 100 + 0.5);
@@ -902,6 +922,12 @@ bool formatSetting(const char* key, const Settings& s, char* out, size_t outLen)
     formatString(s.mqttPassword, out, outLen);
   } else if (!strcmp(key, "battery")) {
     onOff(s.battery);
+  } else if (!strcmp(key, "battery_type")) {
+    copyText(out, outLen, kBatteryTypes[(int)s.batteryType % 3]);
+  } else if (!strcmp(key, "battery_full")) {
+    formatDecimal(s.batteryFullMv / 1000.0, 2, out, outLen);
+  } else if (!strcmp(key, "battery_empty")) {
+    formatDecimal(s.batteryEmptyMv / 1000.0, 2, out, outLen);
   } else if (!strcmp(key, "battery_divider")) {
     formatDecimal(s.batteryDivider / 100.0, 2, out, outLen);
   } else if (!strcmp(key, "battery_cells")) {
@@ -1002,11 +1028,35 @@ uint32_t textHash(const char* text, size_t len) {
 }
 
 bool updateOldSettings(const char* savedText, Settings& s) {
-  if (strstr(savedText, "battery_cells")) return false;
-  if (s.battery) {
-    s.batteryCells = 1;
-  } else {
-    s.batteryDivider = Settings().batteryDivider;
+  if (strstr(savedText, "battery_type")) return false;
+  const Settings fresh;
+  if (!s.battery) {  // never used: today's defaults
+    s.batteryCells = fresh.batteryCells;
+    s.batteryDivider = fresh.batteryDivider;
+  } else if (!strstr(savedText, "battery_cells") || s.batteryCells == 1) {
+    s.batteryType = BatteryType::Cell;  // and the divider stays as it is
+    s.batteryCells = fresh.batteryCells;
   }
   return true;
+}
+
+void setBatteryType(Settings& s, BatteryType type) {
+  s.batteryType = type;
+  s.batteryOffsetMv = 0;
+  if (type == BatteryType::Lipo) s.batteryDivider = 1100;  // 10k and 1k
+  if (type == BatteryType::Cell) s.batteryDivider = 200;   // two equal resistors
+}
+
+bool readSetupNote(const uint8_t* data, size_t len, char* text, size_t textLen) {
+  constexpr size_t kHead = 24;
+  if (len < kHead || memcmp(data, "CYDHD-SETUP\0\0\0\0\0", 16) != 0) return false;
+  uint32_t size = 0, hash = 0;
+  for (int i = 3; i >= 0; i--) {
+    size = size << 8 | data[16 + i];
+    hash = hash << 8 | data[20 + i];
+  }
+  if (size > len - kHead || size >= textLen) return false;
+  memcpy(text, data + kHead, size);
+  text[size] = '\0';
+  return strlen(text) == size && textHash(text, size) == hash;
 }

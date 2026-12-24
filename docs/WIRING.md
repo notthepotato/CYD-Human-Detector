@@ -63,7 +63,22 @@ The two resistors divide the voltage by 11, so 30 V becomes 2.7 V, under the ESP
 - **Charge it away from the detector,** on a LiPo balance charger set to the pack's number of cells, and don't leave it alone while it charges. Don't use a pack that's swollen or damaged.
 - Buy the socket that matches your pack's plug (often a small Tamiya or a Deans/T-plug), and check which side is + with a multimeter: a swapped + and − destroys the buck converter.
 
-Then turn on **Settings › Battery › Battery gauge**, with **Divider ratio** 11.00 and **LiPo cells** on **Auto**: it tells a 12 V pack from a 24 V one by the voltage. For a pack with another number of cells, set the number. The percentage is for LiPo and Li-ion; with another kind of battery, go by the volts.
+Then turn on **Settings › Battery › Battery gauge** and pick **12/24 V** under **Battery**. That sets **Divider ratio** 11.00 and **LiPo cells** on **Auto**, which tells a 12 V pack from a 24 V one by the voltage. For a pack with another number of cells, set the number.
+
+### One 3.7 V cell, or another battery
+
+The resistors have to suit the battery, so **change them before you change the battery**. IO35 must never get more than 2.9 V, with the battery full:
+
+| Battery | Pick | R1 (battery side) | R2 (GND side) | Ratio | IO35 when full |
+|---|---|---|---|---|---|
+| 12 V or 24 V LiPo pack | **12/24 V** | 10 kΩ | 1 kΩ | 11 | 1.15 V or 2.29 V |
+| One 3.7 V lithium cell (4.2 V full) | **3.7 V cell** | 10 kΩ | 10 kΩ | 2 | 2.1 V |
+| Anything else | **Custom** | R1 + R2, divided by R2 = the ratio | | Full voltage ÷ 2.9, or more | Under 2.9 V |
+
+- **Never put a pack on the single cell's resistors.** A 12 V pack would put 6.3 V on IO35 and destroy it. The detector can only warn about it: **UNPLUG THE BATTERY** on the screen means IO35 is getting too much.
+- With **10 kΩ and 1 kΩ, a single cell still works safely**, but the reading is rough: IO35 only sees 0.3 to 0.4 V.
+- A single cell is below 5 V, so it needs a converter that steps it *up* to 5 V for VIN, in place of the buck converter, and a cell with a protection circuit.
+- For **Custom**, set **Full at** and **Empty at** to the whole battery's voltages, and **Divider ratio** to match your resistors. The percentage goes in a straight line between the two. If the numbers would be too much for IO35, the page says **DON'T CONNECT IT** in red.
 
 IO22 on P3 is the same pin as IO22 on CN1, which the radar uses, and IO21 drives the backlight: leave both open.
 

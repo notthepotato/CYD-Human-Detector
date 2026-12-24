@@ -219,6 +219,26 @@ def main():
     if "no answer to the LD2450" not in console(qemu, image, ["ld2450"], 3):
         problems.append("didn't say that no LD2450 answered")
 
+    # A battery picked in Heartbeat-Flasher.exe: used on the first start, then wiped, so it can't undo
+    # what's changed later.
+    text = b"battery = on\nbattery_type = custom\nbattery_divider = 5.7\nbattery_full = 14.6\nbattery_empty = 11.2\n"
+    fnv = 2166136261
+    for c in text:
+        fnv = (fnv ^ c) * 16777619 & 0xFFFFFFFF
+    with open(image, "r+b") as f:
+        f.seek(0x3D0000)
+        f.write(b"CYDHD-SETUP".ljust(16, b"\0") + struct.pack("<II", len(text), fnv) + text)
+    first = console(qemu, image, ["show", "battery_full = 13.8"], 2.0).replace("\r", "")
+    again = console(qemu, image, ["show"], 0.2).replace("\r", "")
+    with open(image, "rb") as f:
+        f.seek(0x3D0000)
+        wiped = f.read(4096) == b"\xff" * 4096
+    if text.decode() not in first.replace("battery_cells = auto\n", "") or "from the flasher loaded" not in first or \
+            "battery_full = 13.8" not in again or "theme = blue" not in again or not wiped:
+        problems.append("the battery picked in the flasher wasn't used once and wiped:\n" + first[-1500:] + again[-1500:])
+    else:
+        print("Battery from the flasher: set once")
+
     # A main loop that stops for good: the board restarts by itself, and says so.
     froze = console(qemu, image, ["freeze"], 75)
     if "froze, restarted by itself" not in froze or "Ready." not in froze.split("Freezing")[-1]:

@@ -144,13 +144,19 @@ mqtt_user = ""
 # ---------------------------------------------------------------- battery
 
 # Show the battery level, measured through a voltage divider into IO35 (on / off).
-# battery_divider = (R1 + R2) / R2: 11 for 10k and 1k (up to 30 V).
-# battery_cells: LiPo cells in series, for the percentage and the low battery warning:
+# battery_type: lipo (a 12 V or 24 V pack), cell (one 3.7 V lithium cell) or custom.
+# battery_divider = (R1 + R2) / R2: 11 for 10k and 1k (up to 30 V), 2 for two equal ones
+# (one cell). IO35 can't take more than 3 V: check it before connecting another battery.
+# battery_cells: for lipo, cells in series, for the percentage and the low battery warning:
 # auto (12 V pack = 3 cells, 24 V pack = 6), or 1 to 7.
+# battery_full, battery_empty: for custom, the whole battery's volts.
 # battery_offset: volts added to the reading, to match a multimeter.
 battery = off
+battery_type = lipo
 battery_divider = 11
 battery_cells = auto
+battery_full = 8.4
+battery_empty = 6.6
 battery_offset = 0
 
 # ---------------------------------------------------------------- zones

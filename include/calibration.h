@@ -2,6 +2,8 @@
 #pragma once
 #include <stdint.h>
 
+#include "settings.h"
+
 // ------------------------------------------------------------------ touch
 //
 // The XPT2046 reports raw 12-bit readings. Three taps on known targets give an affine map
@@ -59,6 +61,16 @@ int batteryPercent(float volts, int cells);
 // How many cells: `setting`, or if that's 0, a 12 V pack (3 cells, 9 to 12.6 V) or a 24 V one (6 cells,
 // 18 to 25.2 V). In between is a 24 V pack that is far too empty.
 int batteryCells(float volts, int setting);
+
+// The percentage for the battery in the settings. A custom one's goes in a straight line from empty to full.
+int batteryLevel(const Settings& settings, float volts);
+
+// IO35 can take 3.3 V, and reads right up to about 3 V.
+constexpr float kPinPlannedMax = 2.9f, kPinMax = 3.0f;
+float batteryFullVolts(const Settings& settings);
+// What's wrong with the battery settings, or nullptr: a full battery would put too much voltage on IO35, or
+// empty isn't below full.
+const char* batteryProblem(const Settings& settings);
 
 // When to say that the battery is low. Running a LiPo empty ruins it, and nothing here can switch it
 // off, so "empty" is repeated every minute.

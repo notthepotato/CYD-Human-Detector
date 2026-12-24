@@ -1,3 +1,4 @@
+#include "calibration.h"
 #include "net.h"
 
 #include <Arduino.h>
@@ -541,6 +542,8 @@ void handleStatus() {
     b.boolean("valid", s.batteryValid);
     b.real("volts", s.batteryVolts, 2);
     b.num("percent", s.batteryPercent);
+    const char* problem = batteryProblem(s.settings);
+    b.str("problem", problem ? problem : "");
   }
   o += '}';
 

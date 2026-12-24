@@ -294,6 +294,14 @@ int main(int argc, char** argv) {
     s.status.batteryPercent = 74;
     s.ui.openPage(ui::Ui::Page::Battery);
     s.shot("settings-battery");
+    setBatteryType(s.settings, BatteryType::Cell);
+    s.status.batteryVolts = 3.92f;
+    s.shot("settings-battery-cell");
+    setBatteryType(s.settings, BatteryType::Custom);
+    s.settings.batteryFullMv = 14600;
+    s.status.batteryVolts = 13.65f;
+    s.shot("settings-battery-custom");
+    setBatteryType(s.settings, BatteryType::Lipo);
 
     s.status.sdCard = true;
     s.status.sdUpdateFound = true;

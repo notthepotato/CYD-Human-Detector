@@ -431,7 +431,24 @@ static void testForgotten() {
   CHECK(r.ui.onRadar());
 }
 
+// Going through the batteries: each brings its own divider and rows, and a bad mix warns.
+static void testBattery() {
+  Rig r;
+  r.s.battery = true;
+  r.ui.openPage(ui::Ui::Page::Battery);
+  r.press(300, Rig::row(1));  // >
+  CHECK(r.got(ui::Action::SettingsChanged) && r.s.batteryType == BatteryType::Cell && r.s.batteryDivider == 200);
+  r.press(300, Rig::row(1));
+  CHECK(r.s.batteryType == BatteryType::Custom && r.s.batteryDivider == 200);
+  CHECK(batteryProblem(r.s) != nullptr);  // 8.4 V over 2
+  r.press(300, Rig::row(1));
+  CHECK(r.s.batteryType == BatteryType::Lipo && r.s.batteryDivider == 1100 && !batteryProblem(r.s));
+  r.press(180, Rig::row(1));  // <
+  CHECK(r.s.batteryType == BatteryType::Custom);
+}
+
 int main() {
+  testBattery();
   testForgotten();
   testFieldCalPage();
   testDistanceCheck();
