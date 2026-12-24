@@ -255,6 +255,8 @@ int main(int argc, char** argv) {
     s.ui.openPage(ui::Ui::Page::Distance);
     s.shot("distance-check");
     s.settings.distanceOffsetCm = 0;
+    s.ui.openPage(ui::Ui::Page::Setup);
+    s.shot("quick-setup");
     s.ui.openPage(ui::Ui::Page::Alerts);
     s.shot("settings-alerts");
     s.settings.quietHours = true;

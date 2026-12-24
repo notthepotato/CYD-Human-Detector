@@ -123,6 +123,7 @@ class Ui {
     Distance,
     FieldCal,
     Filtering,
+    Setup,  // the few things worth choosing on first start
   };
   void openPage(Page page);
   Page page() const { return page_; }

@@ -84,7 +84,10 @@ Either file works for either route: the full image is recognized and only its ap
 ## First start
 
 1. **Touch calibration.** Tap the middle of three crosses, then a fourth to check. A stylus or fingernail is most accurate. (Again any time: **Settings › Display › Calibrate touch**, or hold **BOOT** for 3 seconds if taps land in the wrong place.)
-2. The radar screen. That's it: everything else is optional.
+2. **Quick setup:** units, how near sets off the alert, beeps, Wi-Fi. Tap **Done**, or leave it: it goes to the radar by itself after 3 minutes. (Again any time: **Settings › System › Quick setup**.)
+3. The radar screen. That's it: everything else is optional.
+
+For whoever uses it, there's a short [user manual](docs/MANUAL.md) and a one-page [quick-start card](docs/quick-start.pdf) to print.
 
 ## Using it
 

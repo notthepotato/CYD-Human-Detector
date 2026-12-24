@@ -298,6 +298,30 @@ static void testCalibration() {
     touchToScreen(cal, rx, ry, 1, x, y);
     CHECK(abs(x - 100) <= 1 && abs(y - 50) <= 1);
   }
+  {  // The very first time, quick setup comes next.
+    Rig r;
+    r.ui.startCalibration(true);
+    for (int i = 0; i < 4; i++) {
+      float rx, ry;
+      raw(kCalX[i], kCalY[i], rx, ry);
+      r.press(kCalX[i], kCalY[i], 200, rx, ry);
+    }
+    CHECK(r.got(ui::Action::CalibrationDone));
+    r.now += 1500;
+    r.draw();
+    CHECK(r.ui.page() == ui::Ui::Page::Setup);
+    r.press(296, Rig::row(2));  // units
+    CHECK(!r.s.useFeet && r.got(ui::Action::SettingsChanged));
+    uint8_t beeps = r.s.beepCount;
+    r.press(296, Rig::row(4));
+    CHECK(r.s.beepCount == beeps + 1);
+    r.drag(100, 200, 60);
+    r.press(150, Canvas8::H - 20);  // the last row: Done
+    CHECK(r.ui.onRadar());
+    r.ui.startCalibration(true);
+    r.ui.cancelCalibration();
+    CHECK(r.ui.onRadar());
+  }
   // Missing the check cross: starts over, nothing saved.
   Rig r;
   r.ui.startCalibration(false);

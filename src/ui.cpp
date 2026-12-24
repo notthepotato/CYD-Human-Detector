@@ -54,6 +54,7 @@ enum RowId : uint8_t {
   // updates
   R_Installed, R_Built, R_SdInstall, R_SdCheck, R_SdProblem, R_WebUpdateHelp,
   // system
+  R_SetupHelp, R_SetupDone, R_Setup,
   R_RadarStatus, R_RadarErrors, R_Uptime, R_Memory, R_ShowRaw, R_Export, R_Restart, R_FactoryReset,
 };
 
@@ -210,6 +211,7 @@ Ui::Page Ui::parent() const {
     case Page::WifiQr: return Page::Wifi;
     case Page::Distance: return Page::Detection;
     case Page::Calibrate: return calReturn_;
+    case Page::Setup: return Page::Radar;
     default: return Page::Menu;
   }
 }
@@ -246,6 +248,7 @@ const char* Ui::title() const {
     case Page::Distance: return "Distance check";
     case Page::FieldCal: return "Field calibration";
     case Page::Filtering: return "Filtering";
+    case Page::Setup: return "Quick setup";
     default: return "";
   }
 }
@@ -330,6 +333,24 @@ int Ui::buildRows(const Status& st, Row* rows) const {
       add(Kind::Number, R_Hold, "Hold time", v);
       toggle(R_Mirror, "Swap left/right", s.mirror);
       add(Kind::Link, R_Distance, "Distance check", s.distanceOffsetCm || s.distanceScale != 100 ? "Corrected" : "");
+      break;
+
+    case Page::Setup:
+      add(Kind::Text, R_SetupHelp, "Welcome! You can change all of these later, under the gear.");
+      add(Kind::Info, R_RadarStatus, "Radar", st.radarLine);
+      add(Kind::Choice, R_Units, "Units", s.useFeet ? "Feet" : "Meters");
+      formatLong(s.alertCm, s.useFeet, v, sizeof(v));
+      add(Kind::Number, R_AlertDistance, "Alert within", v, !s.hasAlertZones());
+      if (s.beepCount == 0) {
+        snprintf(v, sizeof(v), "Off");
+      } else {
+        snprintf(v, sizeof(v), "%u", s.beepCount);
+      }
+      add(Kind::Number, R_Beeps, "Beeps", v);
+      toggle(R_UpsideDown, "Upside down", s.rotation == 3);
+      add(Kind::Choice, R_WifiMode, "Wi-Fi", kWifiModeNames[(int)s.wifiMode % 3]);
+      if (st.hotspotOn) add(Kind::Link, R_ShowQr, "Join from your phone", "QR");
+      add(Kind::Button, R_SetupDone, "Done");
       break;
 
     case Page::Filtering: {
@@ -506,6 +527,7 @@ int Ui::buildRows(const Status& st, Row* rows) const {
       add(Kind::Info, R_Uptime, "Running for", v);
       snprintf(v, sizeof(v), "%lu KB free", (unsigned long)st.freeHeapKb);
       add(Kind::Info, R_Memory, "Memory", v);
+      add(Kind::Link, R_Setup, "Quick setup");
       toggle(R_ShowRaw, "Show raw radar reports", s.showRaw);
       add(Kind::Button, R_Export, "Save settings to SD card");
       add(Kind::Button, R_Restart, "Restart");
@@ -523,6 +545,8 @@ void Ui::activate(const Row& row, int delta, uint32_t nowMs) {
   if (!row.enabled && row.kind != Kind::Link) return;
   switch (row.id) {
     // menu
+    case R_Setup: openPage(Page::Setup); return;
+    case R_SetupDone: showRadar(); return;
     case R_Detection: openPage(Page::Detection); return;
     case R_FieldCal: openPage(Page::FieldCal); return;
     case R_Filtering: openPage(Page::Filtering); return;
@@ -989,7 +1013,7 @@ void Ui::ignoreSpot(float xMm, float yMm, uint32_t nowMs) {
 void Ui::startCalibration(bool firstRun) {
   if (page_ == Page::FieldCal) openPage(Page::Menu);
   calFirstRun_ = firstRun;
-  if (page_ != Page::Calibrate) calReturn_ = firstRun ? Page::Radar : page_;
+  if (page_ != Page::Calibrate) calReturn_ = firstRun ? Page::Setup : page_;
   dialog_.open = false;
   page_ = Page::Calibrate;
   calStep_ = 0;
@@ -1000,7 +1024,7 @@ void Ui::startCalibration(bool firstRun) {
 
 void Ui::cancelCalibration() {
   if (page_ != Page::Calibrate) return;
-  page_ = calReturn_;
+  page_ = calFirstRun_ ? Page::Radar : calReturn_;  // without calibration, a page of buttons is no use
   push(Action::CalibrationCancelled);
 }
 
