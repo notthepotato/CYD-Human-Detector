@@ -14,7 +14,6 @@ From a bag of parts to a working detector. About an hour, with a little solderin
 | Heat-shrink tubing or solder sleeves | a few | One for every joint |
 | *Optional:* 8 Ω speaker, 1.25 mm 2-pin cable | 1 | For beeps |
 | *Optional:* microSD card, up to 32 GB | 1 | For the log |
-| *Optional:* [printed stand](../case/README.md), four M3 × 8 mm screws, tape | 1 | |
 
 **Tools:** soldering iron, wire strippers, a multimeter, and a computer with Chrome or Edge.
 
