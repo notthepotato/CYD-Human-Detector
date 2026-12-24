@@ -5,8 +5,9 @@
 
 Three people wander, flicker and swap places while the radar link drops bytes, sends junk and
 loses power now and then, and settings keep changing. Asks for "status" every 20 seconds. Fails if
-it crashes or restarts, if free memory keeps shrinking, or if the main loop ever stalls. Leave the PC
-alone meanwhile: the emulator keeps real time, so a starved one trips the watchdogs all by itself.
+it crashes or restarts, if free memory keeps shrinking, or if the main loop ever stalls. The board's
+clock runs on the instructions it has run (-icount), not on the PC's clock: otherwise a busy PC that
+stops the emulator for a second trips the watchdogs, which looks just like a crash.
 """
 import math
 import os
@@ -49,7 +50,7 @@ def main():
         f.write(data + b"\xff" * (4 * 1024 * 1024 - len(data)))
     p0, p2 = free_port(), free_port()
     proc = subprocess.Popen(
-        [qemu, "-nographic", "-machine", "esp32", "-m", "4M", "-drive", "file=%s,if=mtd,format=raw" % image,
+        [qemu, "-nographic", "-machine", "esp32", "-m", "4M", "-icount", "2", "-drive", "file=%s,if=mtd,format=raw" % image,
          "-serial", "tcp:127.0.0.1:%d,server=on,wait=on" % p0, "-serial", "null",
          "-serial", "tcp:127.0.0.1:%d,server=on,wait=off" % p2, "-monitor", "none"],
         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, stdin=subprocess.DEVNULL)
@@ -116,7 +117,7 @@ def main():
         print("Free memory: %d in the first third, %d in the last" % (early, late))
         if late < early - 2000:
             problems.append("free memory keeps shrinking: %d to %d" % (early, late))
-        if max(s[7] for s in seen[1:]) > 1500:
+        if max(s[7] for s in seen[1:]) > 300:
             problems.append("the main loop stalled for %d ms" % max(s[7] for s in seen[1:]))
     if problems:
         crash = min((log.find(w) for w in ("Guru Meditation", "abort()", "assert failed", "Task watchdog") if w in log), default=-1)
