@@ -55,7 +55,7 @@ enum RowId : uint8_t {
   R_Installed, R_Built, R_SdInstall, R_SdCheck, R_SdProblem, R_WebUpdateHelp,
   // system
   R_SetupHelp, R_SetupDone, R_Setup,
-  R_RadarStatus, R_RadarErrors, R_Uptime, R_Memory, R_ShowRaw, R_Export, R_Restart, R_FactoryReset,
+  R_RadarStatus, R_RadarErrors, R_Uptime, R_Memory, R_ShowRaw, R_Export, R_Restart, R_Ld2450, R_FactoryReset,
 };
 
 const char* const kSensitivityNames[] = {"Instant", "Fast", "Normal", "Strict", "Strictest"};
@@ -531,6 +531,7 @@ int Ui::buildRows(const Status& st, Row* rows) const {
       toggle(R_ShowRaw, "Show raw radar reports", s.showRaw);
       add(Kind::Button, R_Export, "Save settings to SD card");
       add(Kind::Button, R_Restart, "Restart");
+      add(Kind::Button, R_Ld2450, "Set LD2450 to 3 people");
       add(Kind::Danger, R_FactoryReset, "Reset all settings");
       break;
 
@@ -707,6 +708,9 @@ void Ui::activate(const Row& row, int delta, uint32_t nowMs) {
     // system
     case R_ShowRaw: s.showRaw = !s.showRaw; break;
     case R_Export: push(Action::ExportSettings); return;
+    case R_Ld2450:
+      confirm("Track 3 people?", "Only for an LD2450 radar", "that shows just one person", "Set it", Action::SetUpLd2450, false);
+      return;
     case R_Restart: confirm("Restart now?", nullptr, nullptr, "Restart", Action::Restart, false); return;
     case R_FactoryReset:
       confirm("Reset all settings?", "Zones, Wi-Fi and everything else go", "back to new. Touch calibration stays.",

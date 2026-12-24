@@ -1059,6 +1059,25 @@ static void testFieldCalibration() {
   CHECK(line("field_map = 12", m) == ConfigLine::Error && line("field_map = off", m) == ConfigLine::Applied);
 }
 
+static void testLd2450Setup() {
+  uint8_t b[16];
+  const uint8_t start[] = {0xFD, 0xFC, 0xFB, 0xFA, 4, 0, 0xFF, 0, 1, 0, 4, 3, 2, 1}, end[] = {0xFD, 0xFC, 0xFB, 0xFA, 2, 0, 0xFE, 0, 4, 3, 2, 1};
+  CHECK(trackingCmdConfigStart(b, sizeof(b)) == sizeof(start) && !memcmp(b, start, sizeof(start)));
+  CHECK(trackingCmdConfigEnd(b, sizeof(b)) == sizeof(end) && !memcmp(b, end, sizeof(end)));
+  CHECK(trackingCmdConfigStart(b, 13) == 0 && trackingCmdConfigEnd(b, 11) == 0);
+  auto answered = [](std::vector<uint8_t> bytes) {
+    MultiTargetAck ack;
+    int n = 0;
+    for (uint8_t x : bytes) n += ack.feed(x);
+    return n;
+  };
+  // After a cut-off answer to another command, then twice in a row, then "failed".
+  CHECK(answered({0xAA, 0xFF, 0xFD, 0xFC, 0xFD, 0xFC, 0xFB, 0xFA, 4, 0, 0x90, 1, 0, 0, 4, 3, 2, 1}) == 1);
+  CHECK(answered({0xFD, 0xFC, 0xFB, 0xFA, 4, 0, 0x90, 1, 0, 0, 4, 3, 2, 1, 0xFD, 0xFC, 0xFB, 0xFA, 4, 0, 0x90, 1, 0, 0}) == 2);
+  CHECK(answered({0xFD, 0xFC, 0xFB, 0xFA, 4, 0, 0x90, 1, 1, 0, 4, 3, 2, 1}) == 0);
+  CHECK(answered({0xFD, 0xFC, 0xFB, 0xFA, 4, 0, 0xFE, 1, 0, 0, 4, 3, 2, 1}) == 0);
+}
+
 static void testMqtt() {
   uint8_t p[900];
   {  // byte for byte what the MQTT 3.1.1 standard says
@@ -1290,6 +1309,7 @@ static void testJunk() {
 
 int main() {
   testJunk();
+  testLd2450Setup();
   testMqtt();
   testQuietHours();
   testFilterLevels();

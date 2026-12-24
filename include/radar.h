@@ -19,6 +19,12 @@ const TrackingReading& latest();
 uint32_t frameCount();   // reports received; changes when there's a new one
 uint32_t badFrames();
 uint32_t dropCount();    // times it went quiet after it had been answering
+// For an LD2450 that was left in single-target mode: sets it to 3 people, which it remembers. Takes about
+// a second, in poll(). takeSetupResult() says how it went, once.
+void setUpLd2450();
+enum class SetupResult : uint8_t { None, Done, NoAnswer };
+SetupResult takeSetupResult();
+
 float reportsPerSecond();  // over the last few seconds
 
 }  // namespace radar

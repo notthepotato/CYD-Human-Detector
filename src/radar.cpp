@@ -16,6 +16,12 @@ int gMultiTargetSends = 0;      // "track 3 people" still to send
 bool gMultiTargetDone = false;
 uint32_t gNextMultiTargetMs = 0;
 
+int gSetupStep = 0;  // setUpLd2450(): 0 = not running, else what to do next
+uint32_t gSetupMs = 0;
+bool gSetupAcked = false;
+SetupResult gSetupResult = SetupResult::None;
+MultiTargetAck gAck;
+
 bool gWasConnected = false;
 uint32_t gDrops = 0;
 uint32_t gLinkChangeMs = 0;
@@ -29,7 +35,9 @@ constexpr uint32_t kSteadyLinkMs = 60000;
 void pump() {
   while (gPort.available()) {
     TrackingReading r;
-    if (!gParser.feed((uint8_t)gPort.read(), r)) continue;
+    const uint8_t b = (uint8_t)gPort.read();
+    if (gSetupStep && gAck.feed(b)) gSetupAcked = true;
+    if (!gParser.feed(b, r)) continue;
     uint32_t now = millis();
     if (!gMultiTargetDone) {
       gMultiTargetDone = true;
@@ -39,6 +47,24 @@ void pump() {
     gLatest = r;
     gLastFrameMs = now ? now : 1;  // 0 means "never"
     gFrames++;
+  }
+}
+
+// Start of configuration, 3 people, end of configuration, a quarter of a second apart. The end is sent
+// whatever happened before it: until then the radar may not report anybody.
+void tickSetup(uint32_t nowMs) {
+  if (!gSetupStep || (int32_t)(nowMs - gSetupMs) < 0) return;
+  gSetupMs = nowMs + 250;
+  uint8_t buf[16];
+  switch (gSetupStep++) {
+    case 1: gPort.write(buf, trackingCmdConfigStart(buf, sizeof(buf))); break;
+    case 2: gPort.write(buf, trackingCmdMultiTarget(buf, sizeof(buf))); break;
+    case 3: gPort.write(buf, trackingCmdConfigEnd(buf, sizeof(buf))); break;
+    default:
+      gSetupStep = 0;
+      gSetupResult = gSetupAcked ? SetupResult::Done : SetupResult::NoAnswer;
+      Serial.println(gSetupAcked ? "Radar: set to track 3 people" : "Radar: no answer to the LD2450 commands");
+      break;
   }
 }
 
@@ -79,12 +105,27 @@ void begin() {
 void poll(uint32_t nowMs) {
   pump();
   watchLink(nowMs);
+  tickSetup(nowMs);
   if (gMultiTargetSends > 0 && (int32_t)(nowMs - gNextMultiTargetMs) >= 0) {
     uint8_t buf[16];
     gPort.write(buf, trackingCmdMultiTarget(buf, sizeof(buf)));
     gMultiTargetSends--;
     gNextMultiTargetMs = nowMs + 500;
   }
+}
+
+void setUpLd2450() {
+  if (gSetupStep) return;
+  gSetupStep = 1;
+  gSetupMs = millis();
+  gSetupAcked = false;
+  gSetupResult = SetupResult::None;
+}
+
+SetupResult takeSetupResult() {
+  SetupResult r = gSetupResult;
+  gSetupResult = SetupResult::None;
+  return r;
 }
 
 bool connected(uint32_t nowMs) {

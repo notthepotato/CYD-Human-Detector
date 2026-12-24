@@ -41,13 +41,14 @@ def free_port():
     return port
 
 
-def console(qemu, image, commands, after):
-    """Boots, types `commands` into the USB serial console, waits `after` seconds, then cuts the power."""
-    port = free_port()
+def console(qemu, image, commands, after, radar=None):
+    """Boots, types `commands` into the USB serial console, waits `after` seconds, then cuts the power.
+    `radar(bytes received)` returns what the pretend radar sends next."""
+    port, radar_port = free_port(), free_port()
     proc = subprocess.Popen(
         [qemu, "-nographic", "-machine", "esp32", "-m", "4M", "-drive", "file=%s,if=mtd,format=raw" % image,
-         "-serial", "tcp:127.0.0.1:%d,server=on,wait=on" % port, "-serial", "null", "-serial", "null",
-         "-monitor", "none"],
+         "-serial", "tcp:127.0.0.1:%d,server=on,wait=on" % port, "-serial", "null",
+         "-serial", "tcp:127.0.0.1:%d,server=on,wait=off" % radar_port if radar else "null", "-monitor", "none"],
         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, stdin=subprocess.DEVNULL)
     for _ in range(100):
         try:
@@ -56,6 +57,14 @@ def console(qemu, image, commands, after):
         except OSError:
             time.sleep(0.1)
     uart.settimeout(0.2)
+    if radar:
+        for _ in range(100):  # its port opens once the console is connected
+            try:
+                link = socket.create_connection(("127.0.0.1", radar_port))
+                break
+            except OSError:
+                time.sleep(0.1)
+        link.settimeout(0.02)
     log = ""
 
     def read_for(seconds, until=None):
@@ -67,6 +76,11 @@ def console(qemu, image, commands, after):
                 log += uart.recv(4096).decode(errors="replace")
             except socket.timeout:
                 pass
+            if radar:
+                try:
+                    link.sendall(radar(link.recv(200)))
+                except socket.timeout:
+                    link.sendall(radar(b""))
 
     read_for(25, "Ready.")
     read_for(5)  # the start-up screen
@@ -183,6 +197,27 @@ def main():
         problems.append("filter = max didn't set the filters")
     print("Settings after a power cut: %d of %d kept" % (
         sum("%s = %s" % kv in kept.replace("\r", "") for kv in CHANGED.items()), len(CHANGED)))
+
+    # An LD2450 left in single-target mode: it only listens between "start" and "end".
+    got = b""
+
+    def ld2450(data):
+        nonlocal got
+        got += data
+        out = b""
+        for word, start in ((0xFF, "0400ff000100"), (0x90, "02009000"), (0xFE, "0200fe00")):
+            if bytes.fromhex("fdfcfbfa" + start + "04030201") in data:
+                out += bytes.fromhex("fdfcfbfa0400%02x01000004030201" % word)
+        return out + frame([(300, 2000, 20)])
+
+    said = console(qemu, image, ["ld2450"], 3, ld2450)
+    steps = [got.rfind(bytes.fromhex("fdfcfbfa" + s + "04030201")) for s in ("0400ff000100", "02009000", "0200fe00")]
+    if "set to track 3 people" not in said or -1 in steps or steps != sorted(steps):
+        problems.append("setting up an LD2450 didn't work: %s\n%s" % (got.hex(), said[-400:]))
+    else:
+        print("LD2450 set to 3 people")
+    if "no answer to the LD2450" not in console(qemu, image, ["ld2450"], 3):
+        problems.append("didn't say that no LD2450 answered")
 
     # A main loop that stops for good: the board restarts by itself, and says so.
     froze = console(qemu, image, ["freeze"], 75)

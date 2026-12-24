@@ -54,3 +54,18 @@ Track decodeTrack(const uint8_t* slot);
 // "Track up to 3 targets": FD FC FB FA 02 00 90 00 04 03 02 01. The RD-03D may start in
 // single-target mode; the LD2450 starts in multi-target mode.
 size_t trackingCmdMultiTarget(uint8_t* out, size_t outLen);
+
+// The LD2450 only takes that command between these two, and answers it. It remembers the mode, so one
+// that was set to a single target (in Hi-Link's app, say) stays that way until it's told otherwise.
+// Not sent to a radar unasked: the RD-03D doesn't document them.
+size_t trackingCmdConfigStart(uint8_t* out, size_t outLen);
+size_t trackingCmdConfigEnd(uint8_t* out, size_t outLen);
+
+// Watches the byte stream for the LD2450's "done" to the multi-target command.
+class MultiTargetAck {
+ public:
+  bool feed(uint8_t byte);
+
+ private:
+  int matched_ = 0;
+};

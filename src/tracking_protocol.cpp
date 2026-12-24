@@ -81,3 +81,27 @@ size_t trackingCmdMultiTarget(uint8_t* out, size_t outLen) {
   memcpy(out, cmd, sizeof(cmd));
   return sizeof(cmd);
 }
+
+size_t trackingCmdConfigStart(uint8_t* out, size_t outLen) {
+  const uint8_t cmd[] = {0xFD, 0xFC, 0xFB, 0xFA, 0x04, 0x00, 0xFF, 0x00, 0x01, 0x00, 0x04, 0x03, 0x02, 0x01};
+  if (outLen < sizeof(cmd)) return 0;
+  memcpy(out, cmd, sizeof(cmd));
+  return sizeof(cmd);
+}
+
+size_t trackingCmdConfigEnd(uint8_t* out, size_t outLen) {
+  const uint8_t cmd[] = {0xFD, 0xFC, 0xFB, 0xFA, 0x02, 0x00, 0xFE, 0x00, 0x04, 0x03, 0x02, 0x01};
+  if (outLen < sizeof(cmd)) return 0;
+  memcpy(out, cmd, sizeof(cmd));
+  return sizeof(cmd);
+}
+
+bool MultiTargetAck::feed(uint8_t byte) {
+  // Command 0x90 with the "answer" flag, then status 0 = done.
+  static const uint8_t kAck[] = {0xFD, 0xFC, 0xFB, 0xFA, 0x04, 0x00, 0x90, 0x01, 0x00, 0x00};
+  if (byte != kAck[matched_]) matched_ = 0;  // 0xFD only comes first, so nothing before this byte can still match
+  if (byte == kAck[matched_]) matched_++;
+  if (matched_ < (int)sizeof(kAck)) return false;
+  matched_ = 0;
+  return true;
+}

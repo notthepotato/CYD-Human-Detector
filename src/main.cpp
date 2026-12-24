@@ -256,6 +256,11 @@ void updateReported(const float* reported, uint32_t now) {
 }
 
 void handleRadar(uint32_t now) {
+  switch (radar::takeSetupResult()) {
+    case radar::SetupResult::Done: gUi.toast("The radar tracks 3 people now", now); break;
+    case radar::SetupResult::NoAnswer: gUi.toast("No answer: is it an LD2450?", now); break;
+    default: break;
+  }
   bool connected = radar::connected(now);
   if (!connected && gWasConnected) gTracker.reset();
   gWasConnected = connected;
@@ -407,6 +412,9 @@ void handleUiActions(uint32_t now) {
         gForceFull = true;
         offerSdUpdate(true, now);
         break;
+      case ui::Action::SetUpLd2450:
+        radar::setUpLd2450();
+        break;
       case ui::Action::ExportSettings:
         if (storage::status() != storage::Status::Ready) storage::remount();
         saveSettings();
@@ -468,6 +476,9 @@ void handleSerial() {
       gSlowestLoopMs = 0;
     } else if (!strcmp(text, "restart")) {
       restartNow("Restart");
+    } else if (!strcmp(text, "ld2450")) {
+      radar::setUpLd2450();
+      Serial.println("OK");
     } else if (!strcmp(text, "freeze")) {  // to test that it recovers by itself
       Serial.println("Freezing");
       for (;;) delay(1000);

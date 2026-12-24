@@ -1,6 +1,7 @@
 #include "freeze_guard.h"
 
 #include <Arduino.h>
+#include <esp_rom_sys.h>
 #include <esp_system.h>
 #include <esp_timer.h>
 
@@ -27,7 +28,7 @@ void check(void*) {
   still += kCheckS;
   if (still < kFrozenS) return;
   gMark = kFrozeMark;
-  Serial.println("The main loop froze: restarting");
+  esp_rom_printf("\nThe main loop froze: restarting\n");  // not Serial, which the main loop may have locked
   esp_restart();
 }
 

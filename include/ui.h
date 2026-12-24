@@ -26,6 +26,7 @@ enum class Action : uint8_t {
   InstallSdUpdate,
   CheckSdCard,
   ExportSettings,
+  SetUpLd2450,
   ForgetWifi,
   NewHotspotPassword,
   Restart,

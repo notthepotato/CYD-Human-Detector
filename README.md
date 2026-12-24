@@ -62,6 +62,8 @@ A standalone people detector built from two cheap parts: the **ESP32-2432S028R "
 - **Power it from VIN on P1, not the 3.3 V pin on CN1.** The radar needs 5 V; its TX/RX signals are 3.3 V, right for the ESP32.
 - **RD-03D: check the pin order before you power it.** It differs between modules, and wire colors mean nothing. Go by the labels on the radar's board.
 
+**Step by step:** [docs/BUILD.md](docs/BUILD.md) has the parts list, the assembly and a final test.
+
 **Something to hold it:** a [printable desk stand](case/README.md), drawn from the published board size but not printed yet.
 
 ## Installing the firmware
@@ -249,7 +251,7 @@ Two equal resistors halve the voltage (a full cell's 4.2 V becomes 2.1 V, safe f
 | Flips between **NO RADAR** and the radar | The radar keeps going quiet; the box counts how often ("Lost 12x"). Look for a loose wire, or weak power: try another USB cable or charger (the RD-03D draws bursts of over 200 mA). **Settings › System** shows the link's health. |
 | It says **Power dipped** when it starts | The supply couldn't keep up: use a better cable and a 5 V supply rated 1 A or more. |
 | It says it **froze** or **crashed** and restarted | It recovered by itself. If it keeps happening, open an issue with what it was doing and the text from the USB console. |
-| Only ever one dot, even with several people | The board's request for 3-person tracking didn't reach the radar: check the radar's RX wire (to IO22), then unplug and replug the board. |
+| Only ever one dot, even with several people | The board's request for 3-person tracking didn't reach the radar: check the radar's RX wire (to IO22), then unplug and replug the board. **LD2450:** it may have been left on a single target; tap **Settings › System › Set LD2450 to 3 people**, once. |
 | The distance is wrong | Do the [distance check](#distance-check). |
 | People show up on the wrong side | **Swap left/right** in Detection. |
 | A dot where nobody is | Run a [field calibration](#field-calibration). For one spot: tap it, **Ignore spot**. For something that comes and goes (a fan, a curtain), draw an ignore zone over it, or turn on **Hide clutter**. |
@@ -294,7 +296,7 @@ python3 tools/device_test.py
 python3 tools/mqtt_test.py
 ```
 
-- **USB console** (Serial Monitor, 115200 baud): type any `config.txt` line, such as `filter = max`, to change a setting; `show` lists them, `status` says how it's doing (memory, radar link, SD card), `restart` restarts, `freeze` stops the main loop to check that it recovers.
+- **USB console** (Serial Monitor, 115200 baud): type any `config.txt` line, such as `filter = max`, to change a setting; `show` lists them, `status` says how it's doing (memory, radar link, SD card), `restart` restarts, `ld2450` sets an LD2450 to 3 people, `freeze` stops the main loop to check that it recovers.
 - `tools/qemu_smoke.py`: boots the real firmware in Espressif's QEMU, feeds it RD-03D frames of a person walking in and out, and checks the arrival, departure and radar-lost handling, then changes settings, cuts the power and checks they're all still there.
 - `tools/mock_server.py`: a fake detector for working on the web app (`python3 tools/mock_server.py`, then http://localhost:8080). `tools/web_test.py` drives it in a browser; with `--device`, against the firmware's own web server.
 - `tools/qemu_soak.py`: runs the firmware for as long as you like with three restless people, a bad radar cable and settings that keep changing, and watches its memory.
