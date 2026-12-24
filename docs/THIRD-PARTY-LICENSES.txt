@@ -1,8 +1,8 @@
 Licenses of the other people's work inside the Human Detector firmware
 ======================================================================
 
-The detector's own code is under the MIT license: see LICENSE. When you pass on or sell a detector, include
-this file too, or a link to it. libb64 (Chris Venter) is in the public domain and needs no notice.
+The detector's own code is under the PolyForm Noncommercial License 1.0.0: see LICENSE and NOTICE. When a
+detector is passed on or sold, include this file too, or a link to it. libb64 (Chris Venter) is in the public domain and needs no notice.
 
  1. Arduino core for the ESP32 (LGPL 2.1 or later)
  2. ESP-IDF, Mbed TLS, mDNS, and Espressif's Wi-Fi and Bluetooth libraries (Apache 2.0)

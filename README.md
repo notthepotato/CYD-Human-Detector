@@ -315,4 +315,6 @@ python3 tools/mqtt_test.py
 
 ## License
 
-MIT, see [LICENSE](LICENSE). The firmware also contains other people's work, each under its own license: [docs/THIRD-PARTY-LICENSES.txt](docs/THIRD-PARTY-LICENSES.txt).
+**Personal and hobby use is free. Selling it needs permission.** You can build it, use it, change it and share it for anything noncommercial. To sell it, or anything made from it, [ask first](https://github.com/notthepotato/CYD-Human-Detector/issues). That goes for the code, the `.bin` files, the documentation and the wiring schematic.
+
+The terms are the [PolyForm Noncommercial License 1.0.0](LICENSE), and [NOTICE](NOTICE) says exactly what they cover. Versions up to 2.10.0 were published under the MIT license, and copies of those keep it. The firmware also contains other people's work, each under its own license: [docs/THIRD-PARTY-LICENSES.txt](docs/THIRD-PARTY-LICENSES.txt).

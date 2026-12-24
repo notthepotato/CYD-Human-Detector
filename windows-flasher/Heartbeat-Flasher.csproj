@@ -12,7 +12,7 @@
     <Product>Heartbeat Sensor Flasher</Product>
     <AssemblyTitle>Heartbeat Sensor Flasher</AssemblyTitle>
     <Company>notthepotato</Company>
-    <Copyright>MIT License</Copyright>
+    <Copyright>Copyright 2026 notthepotato. PolyForm Noncommercial License 1.0.0</Copyright>
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
     <DebugType>none</DebugType>

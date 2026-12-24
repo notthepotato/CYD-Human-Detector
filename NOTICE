@@ -1,0 +1,19 @@
+Required Notice: Copyright 2026 notthepotato (https://github.com/notthepotato/CYD-Human-Detector)
+
+Human Detector (the "heart beat sensor") is under the PolyForm Noncommercial License 1.0.0: see LICENSE.
+
+It covers everything in this repository that isn't listed below: the firmware and its .bin files, the web
+app, the Windows flasher, the tools, the documentation, the pictures and the wiring schematic.
+
+Personal, hobby, school and other noncommercial use is fine. Selling it, or anything made from it, needs
+written permission from notthepotato first. To ask, open an issue:
+https://github.com/notthepotato/CYD-Human-Detector/issues
+
+Not covered:
+
+- Other people's work in the firmware, which stays under its own licenses: docs/THIRD-PARTY-LICENSES.txt.
+  Nothing here takes away a right that those give you. In particular, as the LGPL asks, anyone who has a
+  detector may change its software for their own use, and reverse engineer it to debug those changes.
+- The fonts in include/fonts/: SIL Open Font License 1.1, see include/fonts/OFL.txt.
+- Versions published before 24 December 2026, up to 2.10.0. Those came with the MIT license, and copies
+  of them keep it.

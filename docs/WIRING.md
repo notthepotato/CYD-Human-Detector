@@ -93,4 +93,4 @@ FAT32, up to 32 GB, in the board's own slot. Nothing to wire.
 2. Before connecting the radar, turn the supply on and check for 5 V between its 5V and GND wires, the right way round. Turn it off again.
 3. Connect everything and turn it on. The radar screen appears in a few seconds. **NO RADAR** usually means TX and RX are swapped.
 
-The schematic is drawn by [`tools/draw_schematic.py`](../tools/draw_schematic.py), which takes its pin numbers from [`include/pins.h`](../include/pins.h). Connector pinout: [ESP32-Cheap-Yellow-Display](https://github.com/witnessmenow/ESP32-Cheap-Yellow-Display/blob/main/PINS.md).
+The schematic is free for personal and hobby use; selling things made from it needs permission, see [License](../README.md#license). It is drawn by [`tools/draw_schematic.py`](../tools/draw_schematic.py), which takes its pin numbers from [`include/pins.h`](../include/pins.h). Connector pinout: [ESP32-Cheap-Yellow-Display](https://github.com/witnessmenow/ESP32-Cheap-Yellow-Display/blob/main/PINS.md).
