@@ -255,6 +255,7 @@ int main(int argc, char** argv) {
     s.ui.openPage(ui::Ui::Page::Distance);
     s.shot("distance-check");
     s.settings.distanceOffsetCm = 0;
+    snprintf(s.status.radarLine, sizeof(s.status.radarLine), "OK, 10 reports/s");
     s.ui.openPage(ui::Ui::Page::Setup);
     s.shot("quick-setup");
     s.ui.openPage(ui::Ui::Page::Alerts);

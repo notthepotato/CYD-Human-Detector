@@ -177,11 +177,11 @@ static void testQuietHours() {
 static void testDialogs() {
   Rig r;
   r.ui.openPage(ui::Ui::Page::System);
-  r.press(150, Rig::row(6));  // Restart
+  r.press(150, Rig::row(7));  // Restart
   CHECK(!r.ui.onRadar() && r.actions().empty());
   r.press(90, 160);  // Cancel
   CHECK(r.actions().empty());
-  r.press(150, Rig::row(6));
+  r.press(150, Rig::row(7));
   r.press(220, 160);  // Restart
   CHECK(r.got(ui::Action::Restart));
 
