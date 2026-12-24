@@ -631,6 +631,20 @@ static void testTrackerClutter() {
   for (int i = 0; i < 20; i++) sim.step({{1000, 1500}, {-1500 + i * 150.0f, 1800}});
   CHECK(sim.count() == 1 && sim.first().xMm > 1000);
 
+  // Someone walks up to the fan and the radar loses them there: the fan takes over their track,
+  // and is still only a fan. Someone standing a meter away from it is left alone.
+  Sim passing(s);
+  passing.noise = 100;
+  for (int i = 0; i < 120; i++) passing.step({{1000, 1500}});
+  CHECK(passing.count() == 0);
+  for (int i = 0; i < 30; i++) passing.step({{-2000 + i * 100.0f, 1500}});
+  CHECK(passing.count() == 1);
+  for (int i = 0; i < 80; i++) passing.step({{1000, 1500}});
+  CHECK(passing.count() == 0);
+  for (int i = 0; i < 20; i++) passing.step({{1000, 1500}, {-1900 + i * 100.0f, 1500}});
+  for (int i = 0; i < 300; i++) passing.step({{1000, 1500}, {0, 1500}});
+  CHECK(passing.count() == 1 && near(passing.first().xMm, 0, 200));
+
   // Off: the fan is a "person" forever.
   Sim plain;
   for (int i = 0; i < 150; i++) plain.step({{1000, 1500}});

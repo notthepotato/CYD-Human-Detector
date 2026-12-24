@@ -135,7 +135,7 @@ void PersonTracker::startTrack(const Detection& d, uint32_t nowMs, const Tracker
   slot->state = State::Tentative;
   slot->x = slot->bornX = d.xMm;
   slot->y = slot->bornY = d.yMm;
-  slot->lastUpdateMs = slot->lastHitMs = slot->bornMs = slot->offMapMs = nowMs;
+  slot->lastUpdateMs = slot->lastHitMs = slot->bornMs = slot->offMapMs = slot->offSpotMs = nowMs;
   slot->frames = 1;
   slot->hits = 1;
   if (cfg.ghostFilter && inShadow(slot->x, slot->y, slot)) slot->shadowHits = 1;
@@ -323,9 +323,19 @@ void PersonTracker::update(const Detection* dets, int count, uint32_t nowMs, con
       case State::Confirmed:
         if (nowMs - s.lastHitMs > hold || (s.misses == 0 && nowMs - s.offMapMs > kOnMapMs)) {
           s = Slot();  // gone, or stuck to a marked spot they walked past
-        } else if (cfg.clutterFilter && s.travelMm < kStillTravelMm && nowMs - s.bornMs > cfg.clutterMs) {
-          s.state = State::Clutter;
-          addSpot(s.x, s.y, nowMs);
+        } else if (cfg.clutterFilter) {
+          // Never moved, or stuck on a known clutter spot: someone passed the fan and it took over
+          // their track, which has traveled plenty.
+          if (!inSpot(s.x, s.y, nowMs)) s.offSpotMs = nowMs;
+          const uint32_t stuckMs = cfg.clutterMs / 4 > kOnMapMs ? cfg.clutterMs / 4 : kOnMapMs;
+          const bool stuck = nowMs - s.offSpotMs > stuckMs;
+          if (stuck || (s.travelMm < kStillTravelMm && nowMs - s.bornMs > cfg.clutterMs)) {
+            s.state = State::Clutter;
+            s.bornX = s.x;
+            s.bornY = s.y;
+            s.travelMm = 0;
+            addSpot(s.x, s.y, nowMs);
+          }
         }
         break;
       case State::Ghost:

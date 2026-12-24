@@ -111,6 +111,7 @@ class PersonTracker {
     uint16_t misses = 0;       // in a row
     uint16_t shadowHits = 0;   // hits while right behind a confirmed person
     float jitterMm = 0;        // how far off reports are from where it was heading
+    uint32_t offSpotMs = 0;    // last time it wasn't on a clutter spot
     uint32_t offMapMs = 0;     // last report that wasn't on a marked spot
     uint16_t clearRun = 0;     // ghost: hits in a row away from everyone
     float bornX = 0, bornY = 0, travelMm = 0;  // furthest it's been from where it was born
