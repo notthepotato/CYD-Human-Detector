@@ -262,6 +262,7 @@ static void testSettings() {
     strcpy(a.webPassword, " spaced ");
     strcpy(a.timezone, "MST7");
     a.batteryDivider = 320;
+    a.batteryCells = 4;
     a.batteryOffsetMv = -45;
     a.zones[0] = {ZoneType::Ignore, -120, 50, 30, 200};
     a.steadyFilter = 2;
@@ -351,6 +352,16 @@ static void testSettings() {
   CHECK(formatSetting("timezone", s, value, sizeof(value)) && strcmp(value, "eastern") == 0);
   CHECK(line("timezone = 5", s) == ConfigLine::Error);
   CHECK(line("battery_divider = 3.2", s) == ConfigLine::Applied && s.batteryDivider == 320);
+  CHECK(line("battery_cells = 3", s) == ConfigLine::Applied && s.batteryCells == 3);
+  CHECK(line("battery_cells = 8", s) == ConfigLine::Error && line("battery_cells = 0", s) == ConfigLine::Error);
+  {  // Settings saved before 2.9.0, when the gauge was for one cell on equal resistors.
+    Settings off, on, now;
+    off.batteryDivider = on.batteryDivider = now.batteryDivider = 200;
+    on.battery = true;
+    CHECK(updateOldSettings("battery = off\nbattery_divider = 2\n", off) && off.batteryDivider == 1100 && off.batteryCells == 7);
+    CHECK(updateOldSettings("battery = on\nbattery_divider = 2\n", on) && on.batteryDivider == 200 && on.batteryCells == 1);
+    CHECK(!updateOldSettings("battery_divider = 2\nbattery_cells = 7\n", now) && now.batteryDivider == 200);
+  }
   CHECK(line("battery_offset = -0.05", s) == ConfigLine::Applied && s.batteryOffsetMv == -50);
   CHECK(line("zone1 = alert, 50, 400, -50, 100", s) == ConfigLine::Applied);  // corners in any order
   CHECK(s.zones[0].type == ZoneType::Alert && s.zones[0].x1 == -50 && s.zones[0].x2 == 50 && s.zones[0].y1 == 100 &&
@@ -831,11 +842,14 @@ static void testCalibration() {
 
   CHECK(near(batteryVolts(2050, 200, 0), 4.10f, 0.001f));
   CHECK(near(batteryVolts(2050, 200, -100), 4.00f, 0.001f));
-  CHECK(batteryPercent(4.25f) == 100 && batteryPercent(3.0f) == 0);
-  CHECK(batteryPercent(3.80f) == 50 && batteryPercent(3.725f) > 25 && batteryPercent(3.725f) < 38);
+  CHECK(near(batteryVolts(2727, Settings().batteryDivider, 0), 30.0f, 0.01f));  // 10k over 1k
+  CHECK(batteryPercent(4.25f, 1) == 100 && batteryPercent(3.0f, 1) == 0);
+  CHECK(batteryPercent(3.80f, 1) == 50 && batteryPercent(3.725f, 1) > 25 && batteryPercent(3.725f, 1) < 38);
+  CHECK(batteryPercent(29.4f, 7) == 100 && batteryPercent(26.6f, 7) == 50 && batteryPercent(22.0f, 7) == 0);
+  CHECK(batteryPercent(11.4f, 3) == 50);
   int last = -1;
   for (float v = 3.2f; v < 4.3f; v += 0.01f) {  // never goes down as the voltage goes up
-    int p = batteryPercent(v);
+    int p = batteryPercent(v, 1);
     CHECK(p >= last);
     last = p;
   }

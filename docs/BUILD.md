@@ -12,7 +12,6 @@ From a bag of parts to a working detector. About an hour, with a little solderin
 | Cable for your radar | 1 | RD-03D: another 1.25 mm 4-pin. LD2450: check the socket on yours; they aren't all sold with a cable. |
 | 5 V supply, 1 A or more | 1 | Regulated, with bare wires or a socket for its plug |
 | Heat-shrink tubing or solder sleeves | a few | One for every joint |
-| *Optional:* 470 µF, 10 V capacitor | 1 | Steadies the radar's supply |
 | *Optional:* 8 Ω speaker, 1.25 mm 2-pin cable | 1 | For beeps |
 | *Optional:* microSD card, up to 32 GB | 1 | For the log |
 | *Optional:* [printed stand](../case/README.md), four M3 × 8 mm screws, tape | 1 | |
@@ -34,9 +33,9 @@ From a bag of parts to a working detector. About an hour, with a little solderin
 | Radar **TX** | CN1 **IO27** |
 | Radar **RX** | CN1 **IO22** |
 
-If you use the capacitor, put it between the radar's 5V and GND, with its stripe to **GND**. Cover the ends of the wires you don't use, one at a time: P1's TX and RX, and CN1's 3V3 and GND.
+Cover the ends of the wires you don't use, one at a time: P1's TX and RX, and CN1's 3V3 and GND.
 
-**4. Check before power.** With everything unplugged, measure between +5 V and GND. A steady beep means a short: find it first. (A single short blip is only the capacitor.)
+**4. Check before power.** With everything unplugged, measure between +5 V and GND. A steady beep means a short: find it first.
 
 **5. Check the voltage.** Unplug both cables from the board, and the one from the radar. Turn the supply on: P1's VIN wire and the radar's 5V wire should both read 4.75 to 5.25 V against GND, not minus. Turn it off.
 

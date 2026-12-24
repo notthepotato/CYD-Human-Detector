@@ -119,13 +119,19 @@ struct Settings {
 
   // Battery (a voltage divider into IO35)
   bool battery = false;
-  uint16_t batteryDivider = 200;  // (R1 + R2) / R2 x 100
+  uint16_t batteryDivider = 1100;  // (R1 + R2) / R2 x 100: 10k over 1k, for up to 30 V
+  uint8_t batteryCells = 7;       // Li-ion / LiPo cells in series (1..7), for the percentage
   int16_t batteryOffsetMv = 0;    // calibration: added to the measured battery voltage
 
   Zone zones[kMaxZones];
 
   bool hasAlertZones() const;
 };
+
+// After loading settings saved by an older version. Before 2.9.0 the battery gauge was for one cell
+// on two equal resistors: one that's in use stays that way, one that's off gets the new defaults.
+// True if it changed something.
+bool updateOldSettings(const char* savedText, Settings& settings);
 
 // The level the filters are at now: the one picked, or Custom if any of its filters was changed.
 FilterLevel filterLevel(const Settings& settings);

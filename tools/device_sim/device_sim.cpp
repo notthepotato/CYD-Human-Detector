@@ -239,7 +239,7 @@ int main(int argc, char** argv) {
       snap.visits = presence.visits();
       snap.visitSeconds = snap.present ? (now - presence.visitStartMs()) / 1000 : 0;
       snap.batteryValid = s.battery;
-      snap.batteryVolts = 3.92f;
+      snap.batteryVolts = 27.44f;
       snap.batteryPercent = 74;
       snap.sdCard = true;
       snap.freeHeap = ESP.getFreeHeap();

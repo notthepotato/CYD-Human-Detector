@@ -779,12 +779,14 @@ void setup() {
   String saved = gPrefs.isKey("cfg") ? gPrefs.getString("cfg", "") : String();
   int line = 0;
   char why[80] = "";
+  bool updated = false;
   if (saved.length()) {
     applyConfigText(saved.c_str(), gSettings, &line, why, sizeof(why));
+    updated = updateOldSettings(saved.c_str(), gSettings);
   } else {
     migrateOldPrefs();
   }
-  bool changed = !saved.length();
+  bool changed = !saved.length() || updated;
   if (!gSettings.hotspotPassword[0]) {
     makeHotspotPassword(gSettings.hotspotPassword, randomWord);
     changed = true;

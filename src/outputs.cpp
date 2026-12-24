@@ -63,6 +63,7 @@ bool gSpeakerReady = false;
 uint32_t gBatSampleMs = 0;
 float gBatMv = 0;  // smoothed pin millivolts
 bool gBatValid = false;
+int gBatPercent = 0;
 float gBatVolts = 0;
 
 }  // namespace
@@ -136,11 +137,12 @@ void pollBattery(const Settings& s, uint32_t nowMs) {
   float mv = sum / 8.0f;
   gBatMv = gBatMv <= 0 ? mv : gBatMv + (mv - gBatMv) * 0.1f;  // smooth over a few seconds
   gBatVolts = ::batteryVolts((uint32_t)gBatMv, s.batteryDivider, s.batteryOffsetMv);
+  gBatPercent = ::batteryPercent(gBatVolts, s.batteryCells);
   gBatValid = gBatMv > 100;  // nothing connected reads ~0
 }
 
 bool batteryValid() { return gBatValid; }
 float batteryVolts() { return gBatVolts; }
-int batteryPercent() { return gBatValid ? ::batteryPercent(gBatVolts) : 0; }
+int batteryPercent() { return gBatValid ? gBatPercent : 0; }
 
 }  // namespace outputs

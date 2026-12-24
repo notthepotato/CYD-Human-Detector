@@ -1,6 +1,6 @@
 # Wiring
 
-![Schematic: a 5 V supply into VIN on P1, the radar on CN1, a speaker on P4, a battery gauge on P3, and a microSD card](images/schematic.svg)
+![Schematic: a 5 V supply into VIN on P1, the radar on CN1, a speaker on P4, a battery of up to 30 V with its gauge on P3, and a microSD card](images/schematic.svg)
 
 This is for powering the detector with **5 V into the 5V pin**: the pin marked **VIN** (or **5V**) on the CYD's **P1** connector. The same 5 V also feeds the radar. Only the supply and the radar are needed; the speaker, battery gauge and SD card are optional.
 
@@ -12,7 +12,6 @@ P1, P3 and CN1 are 4-pin and P4 is 2-pin, all 1.25 mm connectors (Molex PicoBlad
 |---|---|
 | Supply **+5 V** | CYD **P1 VIN** *and* the radar's **5V / VCC** |
 | Supply **GND** | CYD **P1 GND** *and* the radar's **GND** |
-| C1, 470 µF 10 V (optional) | Between +5 V and GND close to the radar, stripe (minus) to GND |
 
 - **Exactly 5 V, regulated.** Not 9 V or 12 V, and never into the **3V3** pin.
 - **Use a supply rated 1 A or more.** The board typically takes a bit over 100 mA with the backlight on full, Wi-Fi adds short peaks of a few hundred, and the radar's supply must be able to give over 200 mA. A weak supply shows up as the screen flipping to **NO RADAR**.
@@ -34,15 +33,23 @@ P1, P3 and CN1 are 4-pin and P4 is 2-pin, all 1.25 mm connectors (Molex PicoBlad
 
 An 8 Ω speaker across the two pins; for sound, either way round works. The board already has the amplifier, driven by IO26. **Never connect either speaker wire to GND:** both are amplifier outputs.
 
-## Battery gauge (P3), optional
+## Battery up to 30 V, with a gauge (P3), optional
 
 | Part | Between |
 |---|---|
-| R1, 100 kΩ | Battery **+** and **IO35** on P3 |
-| R2, 100 kΩ | **IO35** and **GND** |
-| C2, 100 nF (optional, steadies the reading) | **IO35** and **GND** |
+| R1, 10 kΩ | Battery **+** and **IO35** on P3 |
+| R2, 1 kΩ | **IO35** and **GND** |
+| 5 V buck converter, input rated 35 V or more, output 1 A or more | Battery **+** and **GND** in, **+5 V** and **GND** out. It takes the place of the 5 V supply. |
 
-This is for one Li-ion / LiPo cell, with a charger and 5 V boost board taking the place of the 5 V supply. **Never connect the battery straight to IO35, and never its bare 3.0 to 4.2 V to VIN.** The two equal resistors halve the voltage, so IO35 sees 2.1 V at most. Then turn on **Settings › Battery › Battery gauge** with **Divider ratio** 2.00.
+The two resistors divide the voltage by 11, so 30 V becomes 2.7 V, under the ESP32's 3.3 V limit. Ordinary 1/4 W resistors are fine. **30 V is the most it's for**: that covers up to 7 Li-ion or LiPo cells in series (29.4 V full).
+
+- **Never connect battery + to a pin on the board.** Only R1 and the buck converter go to it.
+- **Solder R2 well.** If it comes loose, IO35 gets the battery's voltage through R1, which can destroy the board.
+- **Measure before connecting P3:** with the battery on, the wire for IO35 should read an eleventh of the battery's voltage, and never more than 2.8 V.
+- Set the buck converter to 5 V **before** connecting the board, if it's an adjustable one.
+- The resistors draw up to 2.7 mA all the time, about 65 mAh a day. Unplug the battery to store it.
+
+Then turn on **Settings › Battery › Battery gauge**, with **Divider ratio** 11.00 and **Cells in series** set to your pack's (7 to start with). The percentage is for Li-ion and LiPo; with another kind of battery, go by the volts.
 
 IO22 on P3 is the same pin as IO22 on CN1, which the radar uses, and IO21 drives the backlight: leave both open.
 

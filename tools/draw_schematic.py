@@ -89,18 +89,6 @@ def resistor(x, y, vertical, name, value):
         text(x + 30, y - 16, value, 13, INK, "middle")
 
 
-def capacitor(x, y, name, lines, side=1):
-    """Vertical, 40 long, starting at (x, y)."""
-    wire([(x, y), (x, y + 16)])
-    wire([(x - 13, y + 16), (x + 13, y + 16)], width=3)
-    wire([(x - 13, y + 24), (x + 13, y + 24)], width=3)
-    wire([(x, y + 24), (x, y + 40)])
-    anchor = "start" if side > 0 else "end"
-    text(x + side * 20, y + 16, name, 14, INK, anchor, True)
-    for i, line in enumerate(lines):
-        text(x + side * 20, y + 32 + 15 * i, line, 12, GREY, anchor)
-
-
 def connector(name, note, x, y, rows, side):
     """A connector on the edge of the board: rows are 30 apart, the first pin is at y."""
     box(x, y - 22, 110, 30 * len(rows) + 14, "#f4f6f8", INK, 1.5, r=3)
@@ -140,9 +128,6 @@ wire([(240, 240), (570, 240)], RED, 3.5)
 wire([(240, 290), (265, 290)])
 ground(265, 290)
 text(420, 230, "+5 V", 14, RED, "middle", True)
-capacitor(350, 240, "C1", ["470 uF, 10 V", "optional: steadies", "the radar's bursts"], 1)
-dot(350, 240, RED)
-ground(350, 280, label=False)
 open_pin(570, 270, -1, "")
 open_pin(570, 300, -1, "")
 flag(570, 330, "GND", BLACK, -1)
@@ -179,20 +164,18 @@ text(1190, 286, "never connect one to GND.", 12, GREY)
 
 # ---------------------------------------------------------------- battery gauge
 box(1090, 335, 385, 270, "none", GREY, 1.5, True)
-text(1104, 358, "BATTERY GAUGE", 15, bold=True)
+text(1104, 358, "BATTERY, up to 30 V", 15, bold=True)
+text(1104, 376, "in place of the 5 V supply", 12, GREY)
 flag(970, 430, "GND", BLACK, 1)
 wire([(970, 460), (1230, 460)], PURPLE)
 open_pin(970, 490, 1, "same pin as CN1")
 open_pin(970, 520, 1, "leave open")
-capacitor(1130, 460, "C2", ["100 nF"], 1)
-dot(1130, 460, PURPLE)
-ground(1130, 500)
 dot(1230, 460, PURPLE)
-resistor(1230, 460, True, "R2", "100k")
+resistor(1230, 460, True, "R2", "1k")
 wire([(1230, 515), (1230, 520)])
 ground(1230, 520)
 wire([(1230, 460), (1255, 460)], PURPLE)
-resistor(1250, 460, False, "R1", "100k")
+resistor(1250, 460, False, "R1", "10k")
 wire([(1305, 460), (1390, 460), (1390, 480)], RED)
 wire([(1390, 460), (1390, 412)], RED)
 dot(1390, 460, RED)
@@ -200,11 +183,13 @@ for i, half in enumerate((16, 8, 16, 8)):
     wire([(1390 - half, 480 + i * 9), (1390 + half, 480 + i * 9)], width=3)
 wire([(1390, 507), (1390, 520)])
 ground(1390, 520)
-text(1330, 566, "1 Li-ion / LiPo", 12, GREY)
-text(1330, 581, "cell, 3.0-4.2 V", 12, GREY)
+text(1330, 566, "30 V at most", 12, GREY)
+text(1330, 581, "(7 Li-ion cells: 29.4 V)", 12, GREY)
+text(1104, 566, "R1 : R2 divides by 11:", 12, GREY)
+text(1104, 581, "30 V is 2.7 V at %s" % io("BatteryAdc"), 12, GREY)
 box(1310, 366, 150, 46, "#fff", INK, 2)
-text(1385, 385, "charger + 5 V boost", 13, INK, "middle", True)
-text(1385, 402, "in place of the supply", 11, GREY, "middle")
+text(1385, 385, "5 V buck converter", 13, INK, "middle", True)
+text(1385, 402, "in: 35 V or more, out: 1 A", 11, GREY, "middle")
 flag(1310, 389, "+5 V", RED, -1)
 
 # ---------------------------------------------------------------- SD card
@@ -236,6 +221,7 @@ text(860, 860, "Before you connect power", 15, RED, bold=True)
 for i, line in enumerate(["Exactly 5 V into VIN: not 9 V or 12 V, and never into the 3V3 pin.",
                           "Unplug the 5 V supply before plugging in USB to flash the board.",
                           "Every GND is the same net: supply, board, radar and battery.",
+                          "Battery + goes only to R1 and the buck converter, never to a pin on the board.",
                           "The radar's RX and TX cross over: its TX goes to %s, its RX to %s." % (io("RadarRx"), io("RadarTx"))]):
     text(860, 890 + 26 * i, line, 14)
 

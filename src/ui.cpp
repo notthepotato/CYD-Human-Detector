@@ -48,7 +48,7 @@ enum RowId : uint8_t {
   // wifi
   R_WifiMode, R_WifiStatus, R_WebAddress, R_ShowQr, R_HomeNetwork, R_WifiHelp, R_ForgetWifi, R_NewHotspotPw,
   // battery
-  R_BatteryOn, R_BatteryReading, R_BatteryAdjust, R_BatteryDivider, R_BatteryHelp,
+  R_BatteryOn, R_BatteryReading, R_BatteryAdjust, R_BatteryDivider, R_BatteryCells, R_BatteryHelp,
   // activity
   R_Visit, R_ClearHistory,
   // updates
@@ -471,8 +471,10 @@ int Ui::buildRows(const Status& st, Row* rows) const {
         add(Kind::Number, R_BatteryAdjust, "Match multimeter", v);
         snprintf(v, sizeof(v), "%.2f", s.batteryDivider / 100.0f);
         add(Kind::Number, R_BatteryDivider, "Divider ratio", v);
+        snprintf(v, sizeof(v), "%u", s.batteryCells);
+        add(Kind::Number, R_BatteryCells, "Cells in series", v);
       }
-      add(Kind::Text, R_BatteryHelp, "Battery + to R1 to IO35 (P3 connector) to R2 to GND. Two equal resistors: ratio 2.");
+      add(Kind::Text, R_BatteryHelp, "Battery + to R1 (10k) to IO35 on P3, then R2 (1k) to GND: ratio 11, for up to 30 V.");
       break;
 
     case Page::Activity:
@@ -693,7 +695,8 @@ void Ui::activate(const Row& row, int delta, uint32_t nowMs) {
 
     // battery
     case R_BatteryOn: s.battery = !s.battery; break;
-    case R_BatteryAdjust: s.batteryOffsetMv = (int16_t)clampInt(s.batteryOffsetMv + 10 * delta, -2000, 2000); break;
+    case R_BatteryAdjust: s.batteryOffsetMv = (int16_t)clampInt(s.batteryOffsetMv + (s.batteryDivider >= 500 ? 50 : 10) * delta, -2000, 2000); break;
+    case R_BatteryCells: s.batteryCells = (uint8_t)clampInt(s.batteryCells + delta, 1, 7); break;
     case R_BatteryDivider: s.batteryDivider = (uint16_t)clampInt(s.batteryDivider + 5 * delta, 100, 2000); break;
 
     // activity

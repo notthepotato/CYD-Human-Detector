@@ -271,9 +271,11 @@ const KeyInfo kKeys[] = {
     {"battery", "\n# ---------------------------------------------------------------- battery\n"
                 "\n"
                 "# Show the battery level, measured through a voltage divider into IO35 (on / off).\n"
-                "# battery_divider = (R1 + R2) / R2: 2 for two equal resistors.\n"
+                "# battery_divider = (R1 + R2) / R2: 11 for 10k and 1k (up to 30 V).\n"
+                "# battery_cells: Li-ion cells in series (1 to 7), for the percentage.\n"
                 "# battery_offset: volts added to the reading, to match a multimeter.\n", false},
     {"battery_divider", nullptr, false},
+    {"battery_cells", nullptr, false},
     {"battery_offset", nullptr, false},
     {"zone1", "\n# ---------------------------------------------------------------- zones\n"
               "\n"
@@ -747,6 +749,9 @@ ConfigLine applySetting(const char* key, const char* value, Settings& s, char* w
   } else if (equalsNoCase(key, "battery_divider")) {
     if (!parseDouble(value, 1, 20, d)) return fail(why, whyLen, "battery_divider: 1 to 20");
     s.batteryDivider = (uint16_t)(d * 100 + 0.5);
+  } else if (equalsNoCase(key, "battery_cells")) {
+    if (!parseLong(value, 1, 7, n)) return fail(why, whyLen, "battery_cells: 1 to 7");
+    s.batteryCells = (uint8_t)n;
   } else if (equalsNoCase(key, "battery_offset")) {
     if (!parseDouble(value, -2, 2, d)) return fail(why, whyLen, "battery_offset: -2 to 2 volts");
     s.batteryOffsetMv = (int16_t)lround(d * 1000);
@@ -894,6 +899,8 @@ bool formatSetting(const char* key, const Settings& s, char* out, size_t outLen)
     onOff(s.battery);
   } else if (!strcmp(key, "battery_divider")) {
     formatDecimal(s.batteryDivider / 100.0, 2, out, outLen);
+  } else if (!strcmp(key, "battery_cells")) {
+    snprintf(out, outLen, "%u", s.batteryCells);
   } else if (!strcmp(key, "battery_offset")) {
     formatDecimal(s.batteryOffsetMv / 1000.0, 3, out, outLen);
   } else if (int z = zoneIndex(key); z >= 0) {
@@ -983,4 +990,14 @@ uint32_t textHash(const char* text, size_t len) {
     h *= 16777619u;
   }
   return h;
+}
+
+bool updateOldSettings(const char* savedText, Settings& s) {
+  if (strstr(savedText, "battery_cells")) return false;
+  if (s.battery) {
+    s.batteryCells = 1;
+  } else {
+    s.batteryDivider = Settings().batteryDivider;
+  }
+  return true;
 }

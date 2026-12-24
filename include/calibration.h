@@ -53,5 +53,5 @@ void correctPosition(int16_t& xMm, int16_t& yMm, int16_t offsetCm, uint8_t scale
 // The battery's voltage from the ADC pin's millivolts.
 float batteryVolts(uint32_t pinMv, uint16_t divider100, int16_t offsetMv);
 
-// A single Li-ion / LiPo cell at rest: 0..100 %. (Under load it reads a little low.)
-int batteryPercent(float volts);
+// Li-ion / LiPo cells in series, at rest: 0..100 %. (Under load it reads a little low.)
+int batteryPercent(float volts, int cells);

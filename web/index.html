@@ -305,7 +305,8 @@ const FORM=[
   ["invert_colors","Invert colors","bool","Colors look like a photo negative? Some boards need this"]]],
  ["Battery",[
   ["battery","Battery gauge","bool","Through a voltage divider into IO35 (P3)"],
-  ["battery_divider","Divider ratio","num",1,20,"(R1 + R2) / R2",.05,""],
+  ["battery_divider","Divider ratio","num",1,20,"(R1 + R2) / R2: 11 for 10k and 1k",.05,""],
+  ["battery_cells","Cells in series","num",1,7,"Li-ion or LiPo, for the percentage",1,""],
   ["battery_offset","Calibration","num",-2,2,"Volts added to the reading, to match a multimeter",.01," V"]]],
  ["Network",[
   ["hostname","Name on the network","text","http://NAME.local"],

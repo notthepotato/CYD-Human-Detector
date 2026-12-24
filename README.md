@@ -228,14 +228,14 @@ Optional (FAT32). The board uses a `detector` folder:
 
 ## Battery gauge
 
-For running it from a single Li-ion / LiPo cell (through a boost converter or charger board that makes the 5 V). Connect a voltage divider from the battery to **IO35** on the CYD's **P3** connector:
+For running it from a battery of up to 30 V, through a buck converter that makes the 5 V. Connect a voltage divider from the battery to **IO35** on the CYD's **P3** connector:
 
 ```
-battery + ──[ R1 100k ]──┬──[ R2 100k ]── GND
-                         └── IO35 (P3)
+battery + ──[ R1 10k ]──┬──[ R2 1k ]── GND
+                        └── IO35 (P3)
 ```
 
-Two equal resistors halve the voltage (a full cell's 4.2 V becomes 2.1 V, safe for the ESP32). Then **Settings › Battery › Battery gauge** on, **Divider ratio** = (R1 + R2) / R2 (2.00 for equal ones), and if the reading differs from a multimeter, nudge **Match multimeter** until they agree. The percentage is for a resting cell; under load it reads a little low.
+It divides the voltage by 11, so 30 V becomes 2.7 V, safe for the ESP32. Then **Settings › Battery › Battery gauge** on, **Divider ratio** = (R1 + R2) / R2 (11.00 for these), and **Cells in series** as in your pack, for the percentage (Li-ion or LiPo). If the reading differs from a multimeter, nudge **Match multimeter** until they agree. The percentage is for a resting battery; under load it reads a little low. The whole circuit, and what to check first: [docs/WIRING.md](docs/WIRING.md#battery-up-to-30-v-with-a-gauge-p3-optional).
 
 ## LED and sound
 

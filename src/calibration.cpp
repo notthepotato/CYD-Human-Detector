@@ -98,7 +98,8 @@ float batteryVolts(uint32_t pinMv, uint16_t divider100, int16_t offsetMv) {
   return v > 0 ? v / 1000.0f : 0.0f;
 }
 
-int batteryPercent(float volts) {
+int batteryPercent(float volts, int cells) {
+  if (cells > 1) volts /= cells;
   static const float kCurve[][2] = {
       {3.30f, 0},  {3.50f, 5},  {3.60f, 10}, {3.70f, 25}, {3.75f, 38}, {3.80f, 50},
       {3.85f, 60}, {3.90f, 70}, {3.95f, 77}, {4.00f, 83}, {4.10f, 93}, {4.18f, 100},

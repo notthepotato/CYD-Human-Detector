@@ -290,7 +290,7 @@ int main(int argc, char** argv) {
 
     s.settings.battery = true;
     s.status.batteryReading = true;
-    s.status.batteryVolts = 3.92f;
+    s.status.batteryVolts = 27.44f;
     s.status.batteryPercent = 74;
     s.ui.openPage(ui::Ui::Page::Battery);
     s.shot("settings-battery");
