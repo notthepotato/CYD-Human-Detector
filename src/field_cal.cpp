@@ -259,8 +259,19 @@ float FieldCalibration::value(int index) const {
 }
 
 void FieldCalibration::finishTuning() {
-  // scores_[1]: the loosest settings. If even they hardly show the friend, walk 2 says nothing.
-  if (useFriend_ && scores_[1].seen < 0.25f) {
+  // Did the radar see the friend at all? The candidates that hid the false people best can tell:
+  // with something false showing all through both walks, the others show someone either way.
+  // Their average, since one strict candidate can let it through in walk 2 only.
+  float cleanest = 1, seen = 0;
+  int clean = 0;
+  for (int i = 1; i <= kCandidates; i++) cleanest = fminf(cleanest, scores_[i].falseTime);
+  for (int i = 1; i <= kCandidates; i++) {
+    if (scores_[i].falseTime > cleanest + 0.05f) continue;
+    seen += scores_[i].seen;
+    clean++;
+  }
+  seen /= clean;
+  if (useFriend_ && seen < 0.25f) {
     useFriend_ = false;
     friendUnseen_ = true;
   }

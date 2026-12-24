@@ -1,0 +1,221 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Try the CYD Human Detector</title>
+<meta name="description" content="The detector's real screen and menus, running in your browser with pretend people.">
+<!-- Made by tools/demo/build.py in github.com/notthepotato/CYD-Human-Detector: edit tools/demo/page.html, not this file. -->
+<style>
+:root { color-scheme: dark; --bg:#0d1210; --panel:#161d1a; --line:#33403a; --text:#e6eee9; --dim:#a3b3ab; --green:#4be08a; --you:#ffb84d; }
+* { box-sizing:border-box; }
+body { margin:0; background:var(--bg); color:var(--text); font:16px/1.5 system-ui,sans-serif; }
+main { max-width:1040px; margin:auto; padding:16px; display:grid; gap:20px; }
+h1 { font-size:1.4rem; margin:0; line-height:1.25; }
+h2 { font-size:1.05rem; margin:0 0 8px; }
+p { margin:4px 0 0; color:var(--dim); }
+a { color:var(--green); }
+.device { background:#f3f2ec; border-radius:14px; padding:14px 14px 10px; }
+.glass { background:#000; line-height:0; border-radius:3px; overflow:hidden; }
+#screen { width:100%; aspect-ratio:4/3; image-rendering:pixelated; touch-action:none; cursor:pointer; display:block; }
+.below { display:flex; justify-content:space-between; align-items:center; margin-top:8px; color:#333; font-size:.85rem; }
+#led { width:16px; height:16px; border-radius:50%; background:#c9c8c0; border:1px solid #8a897f; display:inline-block; vertical-align:-3px; margin-right:6px; }
+button { font:inherit; color:var(--text); background:var(--panel); border:1px solid var(--line); border-radius:8px; min-height:44px; padding:6px 14px; cursor:pointer; }
+button[aria-pressed=true] { background:#1d4a32; border-color:var(--green); }
+button:focus-visible, canvas:focus-visible { outline:3px solid var(--green); outline-offset:2px; }
+.below button { background:#dddcd4; color:#222; border-color:#8a897f; }
+#room { width:100%; aspect-ratio:14/8.4; background:var(--panel); border:1px solid var(--line); border-radius:8px; touch-action:none; display:block; cursor:grab; }
+.row { display:flex; flex-wrap:wrap; gap:8px; margin-top:10px; align-items:center; }
+.row span { color:var(--dim); min-width:4.2em; }
+#hint { min-height:3em; color:var(--text); }
+ul { margin:0; padding-left:1.2em; color:var(--dim); }
+li { margin:4px 0; } li b { color:var(--text); }
+@media (min-width:820px) { main { grid-template-columns:1fr 1fr; } header, footer { grid-column:1/-1; } }
+</style>
+</head>
+<body>
+<main>
+<header>
+  <h1>Try the CYD Human Detector</h1>
+  <p>This is the detector's real screen and menus, version {{VERSION}}, with a pretend radar. Tap the screen like the real one.</p>
+</header>
+<section aria-label="The detector">
+  <div class="device">
+    <div class="glass"><canvas id="screen" width="320" height="240" role="img" aria-label="The detector's touch screen"></canvas></div>
+    <div class="below"><span><i id="led"></i>LED</span><button id="boot">BOOT</button></div>
+  </div>
+  <div class="row">
+    <button id="sound" aria-pressed="false">Sound</button>
+    <button id="skip">Skip 10 seconds</button>
+    <button id="first">First start</button>
+  </div>
+  <p id="error" role="alert"></p>
+</section>
+<section>
+  <h2>The room, from above</h2>
+  <canvas id="room" tabindex="0" role="img" aria-label="Map of the room. Drag, or use the arrow keys, to walk around as You."></canvas>
+  <p id="hint" aria-live="polite"></p>
+  <div class="row" id="people"><span>Walking</span></div>
+  <div class="row">
+    <button id="you" aria-pressed="false">You</button>
+    <button id="fan" aria-pressed="false">Fan</button>
+    <button id="echoes" aria-pressed="false">Stray echoes</button>
+    <button id="plugged" aria-pressed="true">Radar plugged in</button>
+  </div>
+</section>
+<section>
+  <h2>Things to try</h2>
+  <ul>
+    <li><b>Set off the alert:</b> drag yourself in from outside the orange ring on the screen.</li>
+    <li><b>Filter levels:</b> turn on Stray echoes, then change the level under gear › Filtering.</li>
+    <li><b>Field calibration:</b> turn on Fan, then start it under gear › Field calibration. The room empties by itself. Skip 10 seconds saves waiting.</li>
+    <li><b>Zones:</b> tap a dot and choose Ignore spot, or draw your own under gear › Zones.</li>
+  </ul>
+</section>
+<footer><p>The Wi-Fi, web app, SD card and battery are pretend here. Nothing you do is saved or sent. <a href="https://github.com/notthepotato/CYD-Human-Detector">Code and build guide on GitHub</a></p></footer>
+</main>
+<script>/*DETECTOR*/</script>
+<script>
+"use strict";
+const $ = id => document.getElementById(id);
+const screenEl = $("screen"), roomEl = $("room");
+
+loadDetector().then(run).catch(e => { $("error").textContent = "The demo couldn't start in this browser (" + e + ")."; });
+
+function run(d) {
+  if (!d._demo_begin(crypto.getRandomValues(new Uint32Array(1))[0])) throw "not enough memory";
+  const ctx = screenEl.getContext("2d"), image = ctx.createImageData(320, 240);
+  const room = { walking: 2, you: false, x: 0, y: 2500, fan: false, echoes: false, plugged: true };
+  window.demo = { d, room, frame, beeps: 0 };  // for the test
+
+  // ---- time
+  let last = performance.now();
+  function frame(ms) {
+    const at = d._demo_frame(ms);
+    image.data.set(d.HEAPU8.subarray(at, at + image.data.length));
+    ctx.putImageData(image, 0, 0);
+    const led = d._demo_led();
+    $("led").style.background = led ? "#" + led.toString(16).padStart(6, "0") : "";
+    screenEl.style.transform = d._demo_upside_down() ? "rotate(180deg)" : "";
+    screenEl.style.filter = `brightness(${0.15 + 0.85 * d._demo_brightness() / 100})`;
+    const beeps = d._demo_take_beeps();
+    if (beeps) { window.demo.beeps += beeps; beep(beeps); }
+    drawRoom();
+  }
+  function loop(now) {
+    requestAnimationFrame(loop);
+    const ms = now - last;
+    if (ms < 30) return;
+    last = now;
+    releaseIfDue();
+    const t = new Date();
+    d._demo_clock(t.getHours() * 60 + t.getMinutes());
+    frame(Math.min(250, Math.round(ms)));  // a tab that was in the background doesn't race to catch up
+  }
+
+  // ---- the touch screen. Even the quickest tap lasts 80 ms, as a real finger does.
+  let downAt = 0, held = false, release = false;
+  function touch(e) {
+    const box = screenEl.getBoundingClientRect();
+    let x = Math.floor((e.clientX - box.left) / box.width * 320), y = Math.floor((e.clientY - box.top) / box.height * 240);
+    if (d._demo_upside_down()) { x = 319 - x; y = 239 - y; }
+    d._demo_touch(1, Math.max(0, Math.min(319, x)), Math.max(0, Math.min(239, y)));
+  }
+  function releaseIfDue() {
+    if (release && performance.now() - downAt >= 80) { release = held = false; d._demo_touch(0, 0, 0); }
+  }
+  screenEl.addEventListener("pointerdown", e => {
+    screenEl.setPointerCapture(e.pointerId);
+    held = true; release = false; downAt = performance.now(); touch(e);
+  });
+  screenEl.addEventListener("pointermove", e => { if (held && !release) touch(e); });
+  for (const end of ["pointerup", "pointercancel"]) screenEl.addEventListener(end, () => { release = true; });
+
+  const boot = $("boot");
+  boot.addEventListener("pointerdown", () => d._demo_boot(1));
+  for (const end of ["pointerup", "pointerleave", "pointercancel"]) boot.addEventListener(end, () => d._demo_boot(0));
+  boot.addEventListener("keydown", e => { if (!e.repeat && (e.key === " " || e.key === "Enter")) d._demo_boot(1); });
+  boot.addEventListener("keyup", e => { if (e.key === " " || e.key === "Enter") d._demo_boot(0); });
+
+  // ---- sound: a square wave, like the speaker pin's
+  let audio = null;
+  function beep(count) {
+    if (!audio || $("sound").getAttribute("aria-pressed") !== "true") return;
+    const gain = audio.createGain();
+    gain.gain.value = [0.01, 0.03, 0.08][d._demo_volume() % 3];
+    gain.connect(audio.destination);
+    for (let i = 0; i < count; i++) {
+      const o = audio.createOscillator(), at = audio.currentTime + i * 0.2;
+      o.type = "square"; o.frequency.value = d._demo_beep_hz();
+      o.connect(gain); o.start(at); o.stop(at + 0.1);
+    }
+  }
+
+  // ---- the room
+  const W = 14000, H = 8400;
+  const toPx = (x, y) => [(x + W / 2) / W * roomEl.width, roomEl.height - (y + 200) / H * roomEl.height];
+  function drawRoom() {
+    const dpr = window.devicePixelRatio || 1, w = Math.round(roomEl.clientWidth * dpr), h = Math.round(roomEl.clientHeight * dpr);
+    if (roomEl.width !== w || roomEl.height !== h) { roomEl.width = w; roomEl.height = h; }
+    const c = roomEl.getContext("2d"), mm = w / W, [rx, ry] = toPx(0, 0);
+    c.clearRect(0, 0, w, h);
+    c.fillStyle = "#1d2b25"; c.beginPath(); c.moveTo(rx, ry);
+    c.arc(rx, ry, 8000 * mm, -Math.PI * 5 / 6, -Math.PI / 6); c.fill();
+    c.font = `${12 * dpr}px system-ui,sans-serif`; c.textAlign = "center";
+    const label = (text, x, y, color) => { c.fillStyle = color; c.fillText(text, x, y); };
+    const dot = (x, y, color, r) => { c.fillStyle = color; c.beginPath(); c.arc(x, y, r * dpr, 0, 7); c.fill(); };
+    if (room.fan) { const [x, y] = toPx(1700, 3000); c.strokeStyle = "#8fb7ff"; c.lineWidth = 2 * dpr; c.beginPath(); c.arc(x, y, 8 * dpr, 0, 7); c.stroke(); label("Fan", x, y + 22 * dpr, "#8fb7ff"); }
+    for (let i = 0; i < d._demo_walking(); i++) dot(...toPx(d._demo_walker_x(i), d._demo_walker_y(i)), "#4be08a", 7);
+    if (d._demo_you_in()) { const [x, y] = toPx(room.x, room.y); dot(x, y, "#ffb84d", 10); label("You", x, y - 15 * dpr, "#ffb84d"); }
+    dot(rx, ry, "#e6eee9", 4); label("Detector", rx + 38 * dpr, ry, "#a3b3ab");
+    const really = d._demo_walking() + d._demo_you_in(), shown = d._demo_shown();
+    const text = [`Really in the room: ${really}. On the detector: ${shown}.`,
+      "Field calibration, walk 1: the room is empty, so everything it sees now is false.",
+      "Field calibration, walk 2: a friend is walking around.",
+      "Field calibration: follow the detector's screen."][d._demo_calibrating()];
+    if ($("hint").textContent !== text) $("hint").textContent = text;
+  }
+  function apply() {
+    d._demo_room(room.walking, +room.fan, +room.echoes, +room.plugged);
+    d._demo_you(+room.you, room.x, room.y);
+    for (const name of ["you", "fan", "echoes", "plugged"]) $(name).setAttribute("aria-pressed", room[name]);
+    document.querySelectorAll("#people button").forEach((b, i) => b.setAttribute("aria-pressed", i === room.walking));
+  }
+  function walkTo(x, y) {
+    room.you = true;
+    room.x = Math.max(-W / 2, Math.min(W / 2, x)); room.y = Math.max(100, Math.min(H - 300, y));
+    apply();
+  }
+  let dragging = false;
+  const drag = e => {
+    const box = roomEl.getBoundingClientRect();
+    walkTo((e.clientX - box.left) / box.width * W - W / 2, (box.bottom - e.clientY) / box.height * H - 200);
+  };
+  roomEl.addEventListener("pointerdown", e => { roomEl.setPointerCapture(e.pointerId); dragging = true; drag(e); });
+  roomEl.addEventListener("pointermove", e => { if (dragging) drag(e); });
+  for (const end of ["pointerup", "pointercancel"]) roomEl.addEventListener(end, () => { dragging = false; });
+  roomEl.addEventListener("keydown", e => {
+    const by = { ArrowLeft: [-200, 0], ArrowRight: [200, 0], ArrowUp: [0, 200], ArrowDown: [0, -200] }[e.key];
+    if (by) { e.preventDefault(); walkTo(room.x + by[0], room.y + by[1]); }
+  });
+  for (let n = 0; n <= 3; n++) {
+    const b = document.createElement("button");
+    b.textContent = n; b.setAttribute("aria-label", n + " walking");
+    b.onclick = () => { room.walking = n; apply(); };
+    $("people").append(b);
+  }
+  for (const name of ["you", "fan", "echoes", "plugged"]) $(name).onclick = () => { room[name] = !room[name]; apply(); };
+  $("sound").onclick = e => {
+    const on = e.currentTarget.getAttribute("aria-pressed") !== "true";
+    e.currentTarget.setAttribute("aria-pressed", on);
+    if (on) { audio = audio || new AudioContext(); audio.resume(); beep(1); }
+  };
+  $("skip").onclick = () => { for (let i = 0; i < 100; i++) d._demo_frame(100); };
+  $("first").onclick = () => d._demo_first_start();
+
+  apply();
+  requestAnimationFrame(loop);
+}
+</script>
+</body>
+</html>

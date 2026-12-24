@@ -1003,6 +1003,36 @@ static void testFieldCalibration() {
     tune(cal, now, s);
     CHECK(cal.friendUnseen() && !cal.friendUsed());
   }
+  {  // A fan that shows all the time, then a friend as well. The untuned filters show someone 100% of
+     // both walks, which says nothing about the friend; the ones that hide the fan do.
+    int used = 0;
+    for (uint32_t seed = 0; seed < 10; seed++) {
+      Settings s;
+      FieldCalibration cal;
+      cal.open();
+      Field empty(200 + seed, false, true, false), withFriend(300 + seed, false, true, true);
+      walk(cal, empty, now, 60000, s);
+      walk(cal, withFriend, now, 60000, s);
+      tune(cal, now, s);
+      used += cal.friendUsed() && !cal.friendUnseen() && cal.improved() && cal.after().falseTime < 0.1f &&
+              cal.after().seen > 0.8f;
+    }
+    CHECK(used == 10);
+  }
+  {  // The same fan, but the friend never came.
+    int unseen = 0;
+    for (uint32_t seed = 0; seed < 10; seed++) {
+      Settings s;
+      FieldCalibration cal;
+      cal.open();
+      Field empty(400 + seed, false, true, false), alone(500 + seed, false, true, false);
+      walk(cal, empty, now, 60000, s);
+      walk(cal, alone, now, 60000, s);
+      tune(cal, now, s);
+      unseen += cal.friendUnseen() && !cal.friendUsed();
+    }
+    CHECK(unseen == 10);
+  }
   {  // Can't finish too early; the radar going away or memory running out stops it.
     Settings s;
     FieldCalibration cal;

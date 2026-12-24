@@ -33,6 +33,8 @@ A standalone people detector built from two cheap parts: the **ESP32-2432S028R "
 
 ---
 
+**[Try it in your browser](https://notthepotato.github.io/human-detector/)**: the real screen and menus with pretend people, on a phone or a computer.
+
 ## What you need
 
 | Part | Notes |
@@ -292,6 +294,8 @@ g++ -std=c++17 -DPROGMEM= -Iinclude -Itools/host_stubs -I".pio/libdeps/cyd/Adafr
 g++ -std=c++17 -Iinclude -Itools/host_stubs/sd host_tests/storage_tests.cpp src/storage.cpp src/firmware_image.cpp src/detector.cpp -o host_tests/storage_run && host_tests/storage_run
 # the Wi-Fi and web server code (needs a build first, for the Arduino libraries)
 python3 tools/device_test.py
+# the browser demo, as someone on a phone would use it (needs playwright)
+python3 tools/demo/test_demo.py
 # Home Assistant, against a real broker (needs mosquitto and mosquitto-clients)
 python3 tools/mqtt_test.py
 ```
