@@ -1,0 +1,117 @@
+using System;
+using System.Diagnostics;
+using System.Globalization;
+using System.IO;
+using System.Linq;
+using System.Text;
+using System.Text.RegularExpressions;
+
+namespace HeartbeatFlasher
+{
+    /// <summary>Runs esptool to put the firmware on a board.</summary>
+    class Flasher
+    {
+        public Action<string> Log = line => { };
+        public Action<string, int> Progress = (what, percent) => { };     // percent -1: no telling
+
+        // For the tests, which use an emulated ESP32: it's already in download mode, and can't change speed
+        public bool Emulated;
+
+        public void Install(Firmware firmware, string port, bool keepSettings)
+        {
+            var pieces = firmware.Pieces(keepSettings);
+            Progress("Getting Espressif's flashing tool...", -1);
+            string esptool = Esptool.Find(p => Progress("Downloading Espressif's flashing tool (only the first time)...", p));
+            string folder = Path.Combine(Path.GetTempPath(), "heartbeat-" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(folder);
+            try
+            {
+                string files = "";
+                foreach (var p in pieces)
+                {
+                    string file = Path.Combine(folder, p.Address.ToString("x") + ".bin");
+                    File.WriteAllBytes(file, firmware.Data.Skip(p.Address).Take(p.Length).ToArray());
+                    files += " 0x" + p.Address.ToString("x") + " \"" + file + "\"";
+                }
+                string write = " write-flash" + (keepSettings ? "" : " --erase-all") + files;
+                if (Emulated) { Try(esptool, Options(port, 115200, "no-reset", "no-reset") + write, firmware.Data.Length); return; }
+                try { Try(esptool, Options(port, 460800) + write, firmware.Data.Length); }
+                catch (Garbled)
+                {
+                    Log("Trying again, slower.");
+                    Try(esptool, Options(port, 115200) + write, firmware.Data.Length);
+                }
+            }
+            finally { try { Directory.Delete(folder, true); } catch (IOException) { } catch (UnauthorizedAccessException) { } }
+        }
+
+// Stub version 1 is the helper program esptool has loaded into ESP32s for years. The newer one doesn't
+        // run in the emulator, so it couldn't be tested here.
+        static string Options(string port, int baud, string before = "default-reset", string after = "hard-reset") =>
+            "--chip esp32 --stub-version 1 --port " + port + " --baud " + baud + " --before " + before + " --after " + after;
+
+        /// <summary>The connection was found but broke down: worth another go at a lower speed.</summary>
+        class Garbled : Problem
+        {
+            public Garbled() : base("The connection to the board broke off. Try another USB cable or port, then install again. The board isn't harmed.") { }
+        }
+
+        void Try(string esptool, string arguments, int size)
+        {
+            Progress("Connecting to the board...", -1);
+            Log("esptool " + arguments);
+            var all = new StringBuilder();
+            var start = new ProcessStartInfo(esptool, arguments)
+            {
+                UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true,
+                StandardOutputEncoding = Encoding.UTF8, StandardErrorEncoding = Encoding.UTF8,
+            };
+            start.EnvironmentVariables["PYTHONUTF8"] = "1";
+            start.EnvironmentVariables["NO_COLOR"] = "1";
+            start.EnvironmentVariables["COLUMNS"] = "200";
+            int lastPercent = -1;
+            DataReceivedEventHandler line = (s, e) =>
+            {
+                if (string.IsNullOrWhiteSpace(e.Data)) return;
+                var at = Regex.Match(e.Data, @"Writing at 0x([0-9a-fA-F]+)");
+                if (at.Success)
+                {
+                    int percent = (int)Math.Min(100, long.Parse(at.Groups[1].Value, NumberStyles.HexNumber) * 100 / size);
+                    if (percent == lastPercent) return;
+                    lastPercent = percent;
+                    Progress("Installing...", percent);
+                    return;
+                }
+                if (e.Data.Contains("Erasing flash")) Progress("Erasing...", -1);
+                lock (all) all.AppendLine(e.Data);
+                Log(e.Data.TrimEnd());
+            };
+            using (var p = new Process { StartInfo = start })
+            {
+                p.OutputDataReceived += line;
+                p.ErrorDataReceived += line;
+                p.Start();
+                p.BeginOutputReadLine();
+                p.BeginErrorReadLine();
+                p.WaitForExit();
+                Log("esptool finished with code " + p.ExitCode);
+                string said;
+                lock (all) said = all.ToString();
+                if (p.ExitCode == 0 && said.Contains("Hash of data verified")) return;
+                throw Explain(said);
+            }
+        }
+
+        static Problem Explain(string said)
+        {
+            bool Has(string s) => said.IndexOf(s, StringComparison.OrdinalIgnoreCase) >= 0;
+            if (Has("port is busy") || Has("Access is denied") || Has("PermissionError") || Has("Could not open"))
+                return new Problem("Another program is using the board, or it was unplugged. Close anything that shows its serial output (PlatformIO, Arduino, PuTTY), plug the board back in, and try again.");
+            if (Has("Failed to connect"))
+                return new Problem("The board didn't answer. Hold its BOOT button (on the back), click Install, and let go once it starts installing.");
+            if (Has("This chip is") || Has("not ESP32"))
+                return new Problem("That's not the detector: it has a different chip. Pick another port.");
+            return new Garbled();
+        }
+    }
+}

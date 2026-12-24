@@ -1,0 +1,56 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Windows.Forms;
+
+namespace HeartbeatFlasher
+{
+    static class Program
+    {
+        [STAThread]
+        static int Main(string[] args)
+        {
+            Application.EnableVisualStyles();
+            Application.SetCompatibleTextRenderingDefault(false);
+            if (args.Length == 0) { Application.Run(new MainForm()); return 0; }
+            if (args[0] == "--pictures" && args.Length == 2) { MainForm.SavePictures(args[1]); return 0; }
+            if (args[0] == "--test-window" && args.Length == 4) { Downloads.Folder = args[3]; return MainForm.TestInstall(args[1], args[2]); }
+            return Automatic(new Queue<string>(args));
+        }
+
+        /// <summary>
+        /// The same without the window:
+        ///   Heartbeat-Flasher.exe --port COM5 [--erase] [--log FILE]
+        /// For the tests: --emulated (see Flasher.cs), --folder (where downloads are kept).
+        /// </summary>
+        static int Automatic(Queue<string> left)
+        {
+            string log = null, port = null;
+            bool erase = false;
+            var flasher = new Flasher();
+            Action<string> say = line => { if (log != null) lock (flasher) File.AppendAllText(log, line + "\r\n"); };
+            try
+            {
+                while (left.Count > 0)
+                    switch (left.Dequeue())
+                    {
+                        case "--port": port = left.Dequeue(); break;
+                        case "--erase": erase = true; break;
+                        case "--log": log = left.Dequeue(); break;
+                        case "--emulated": flasher.Emulated = true; break;
+                        case "--folder": Downloads.Folder = left.Dequeue(); break;
+                        default: throw new ArgumentException("Unknown option. See Program.cs.");
+                    }
+                if (port == null) throw new ArgumentException("Which port? Add --port COM5, for example. Found: " +
+                    string.Join(", ", Board.List(out string missing)) + (missing == null ? "" : ", and no driver for a " + missing));
+                flasher.Log = say;
+                var firmware = Firmware.Newest(null);
+                say("firmware " + firmware.Version + ", built " + firmware.Built + (firmware.Offline ? ", from an earlier download" : ""));
+                flasher.Install(firmware, port, !erase);
+                say("installed");
+                return 0;
+            }
+            catch (Exception e) { say("failed: " + e); return 1; }
+        }
+    }
+}

@@ -1,0 +1,119 @@
+"""Heartbeat-Flasher.exe against emulated ESP32s (Espressif's QEMU). Runs on Windows:
+
+    python test_flasher.py Heartbeat-Flasher.exe path\\to\\qemu-system-xtensa.exe out
+
+Two boards with something already in their flash are flashed at the same time, with the firmware
+the EXE gets from GitHub: one from the window, keeping the settings, and one from the command
+line, erasing them. Then the new firmware has to start on both. QEMU can't show whether the USB
+chip's automatic reset into download mode works: that needs a real board.
+"""
+import os
+import re
+import socket
+import subprocess
+import sys
+import threading
+import time
+
+FLASH = 4 * 1024 * 1024
+NVS = slice(0x9000, 0xE000)
+exe, qemu, out = (os.path.abspath(a) for a in sys.argv[1:4])
+os.makedirs(out, exist_ok=True)
+problems = []
+
+
+def need(ok, why):
+    print(("ok      " if ok else "FAILED  ") + why, flush=True)
+    if not ok:
+        problems.append(why)
+
+
+def free_port():
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        return s.getsockname()[1]
+
+
+def board(image, serial, download):
+    mode = ["-global", "driver=esp32.gpio,property=strap_mode,value=0x0f"] if download else []
+    return subprocess.Popen([qemu, "-nographic", "-machine", "esp32", "-m", "4M", "-drive",
+                             "file=%s,if=mtd,format=raw" % os.path.basename(image), *mode, "-serial", serial, "-monitor", "none"],
+                            cwd=out, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+
+def flash(name, window, results):
+    image = os.path.join(out, name + ".bin")
+    with open(image, "wb") as f:
+        f.write(b"\x5A" * FLASH)
+    port = free_port()
+    qemu_run = board(image, "tcp:127.0.0.1:%d,server=on,wait=off" % port, True)
+    time.sleep(3)
+    url = "socket://127.0.0.1:%d" % port
+    folder = os.path.join(out, "downloads-" + name)
+    log = os.path.join(out, "pictures", "real-log.txt") if window else os.path.join(out, name + ".log")
+    command = [exe, "--test-window", url, os.path.join(out, "pictures"), folder] if window else \
+        [exe, "--port", url, "--emulated", "--erase", "--log", log, "--folder", folder]
+    try:
+        code = subprocess.run(command, timeout=900).returncode
+    except subprocess.TimeoutExpired:
+        code = "none: it took too long"
+    time.sleep(1)
+    qemu_run.kill()
+    qemu_run.wait(10)
+    text = open(log, encoding="utf-8", errors="replace").read() if os.path.exists(log) else "(no log)"
+    firmware = [f for f in os.listdir(folder) if f.startswith("firmware-")] if os.path.isdir(folder) else []
+    data = open(os.path.join(folder, firmware[0]), "rb").read() if firmware else None
+    results[name] = code, text, data, image
+
+
+results = {}
+runs = [threading.Thread(target=flash, args=a) for a in (("keep", True, results), ("erase", False, results))]
+for r in runs:
+    r.start()
+for r in runs:
+    r.join()
+
+for name, (code, text, firmware, image) in results.items():
+    print("----- %s\n%s\n-----" % (name, text))
+    need(code == 0, "%s: finished without errors (code %s)" % (name, code))
+    need(firmware is not None, name + ": the firmware was downloaded")
+    if code != 0 or firmware is None:
+        continue
+    now = bytearray(open(image, "rb").read())
+    if name == "keep":
+        need(now[NVS] == b"\x5A" * 0x5000, "keep: the settings weren't touched")
+    else:
+        need(now[NVS] == b"\xFF" * 0x5000, "erase: the settings are gone")
+        need(now[len(firmware):] == b"\xFF" * (FLASH - len(firmware)), "erase: so is everything else")
+    now[NVS] = firmware[NVS]
+    need(now[:len(firmware)] == firmware, name + ": the rest is exactly the firmware")
+
+    log = os.path.join(out, name + "-boot.txt")
+    started = board(image, "file:" + os.path.basename(log), False)
+    said = ""
+    for _ in range(90):
+        time.sleep(1)
+        said = open(log, errors="replace").read() if os.path.exists(log) else ""
+        if "Ready." in said:
+            break
+    started.kill()
+    started.wait(10)
+    version = firmware[0x10130:0x10140].split(b"\0")[0].decode()
+    need(re.search(r"Human Detector " + re.escape(version), said) and "Ready." in said, name + ": Human Detector %s starts" % version)
+
+# Without a board on the port, it says so and doesn't pretend
+log = os.path.join(out, "nothing.log")
+code = subprocess.run([exe, "--port", "COM77", "--log", log, "--folder", os.path.join(out, "downloads-erase")], timeout=300).returncode
+text = open(log, encoding="utf-8").read()
+print(text)
+need(code == 1 and "Another program is using the board, or it was unplugged" in text, "no such port: says so")
+
+log = os.path.join(out, "ports.log")
+subprocess.run([exe, "--log", log], timeout=60)
+text = open(log, encoding="utf-8").read()
+print(text)
+need("Found: " in text, "can list the USB ports")
+
+if problems:
+    sys.exit("%d problem(s):\n  %s" % (len(problems), "\n  ".join(problems)))
+print("All good")

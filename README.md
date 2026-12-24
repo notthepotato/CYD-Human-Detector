@@ -74,6 +74,8 @@ A standalone people detector built from two cheap parts: the **ESP32-2432S028R "
 
 Version 2 uses a new flash layout (room for wireless updates), so the first install is over USB, once. Your settings in `config.txt` carry over.
 
+**On Windows, with one program:** download [`Heartbeat-Flasher.exe`](https://github.com/notthepotato/cyd-human-detector/raw/master/prebuilt/Heartbeat-Flasher.exe), run it, plug the board in and click **Install**. It gets the newest firmware from [`prebuilt/`](prebuilt/) by itself, finds the board, and writes it with Espressif's own `esptool` (a 14 MB download the first time). Settings already on the board are kept, unless you tick **Erase everything first**. Windows may warn that it doesn't know the program, because it isn't signed: **More info › Run anyway**. If the board doesn't answer, hold **BOOT** on the back, click **Install**, and let go once it starts.
+
 **From the browser, nothing to install:** download [`cyd-human-detector-full.bin`](https://github.com/notthepotato/cyd-human-detector/raw/master/prebuilt/cyd-human-detector-full.bin) from [`prebuilt/`](prebuilt/) (or a [release](https://github.com/notthepotato/cyd-human-detector/releases)), open [espressif.github.io/esptool-js](https://espressif.github.io/esptool-js/) in Chrome or Edge, click **Connect** and pick the board's port, set the flash address to **0x0**, choose the file, and click **Program**.
 
 **With PlatformIO** (VS Code on Windows): open this folder, click **✓ Build**, then **→ Upload**. If it stalls at "Connecting…", hold **BOOT** on the back until the upload starts. If no COM port shows up, Windows needs the driver for the board's USB chip (CH340 or CP210x, printed next to the USB port).
@@ -121,7 +123,7 @@ For whoever uses it, there's a short [user manual](docs/MANUAL.md) and a one-pag
 
 **Settings** has: **Detection** (range, angle, smoothing, hold time, distance check), **Filtering** ([levels](#filter-levels) and the individual filters), **Field calibration**, **Zones**, **Alerts & LED**, **Display** (units, brightness, dim when idle, color theme, trails, upside down, inverted colors, touch calibration), **Wi-Fi**, **Battery**, **Activity** (the last 20 visits), **Updates** and **System** (radar link health, memory, raw radar reports, save settings to the SD card, restart, reset). Use **−** / **+** (hold to repeat) and **‹** / **›**; drag a list to scroll. Changes take effect at once. A page left open goes back to the radar after 3 minutes, so the screen can dim.
 
-**Everything is remembered.** Settings, zones, Wi-Fi, calibrations: all saved in the board's own flash about half a second after the last change, no SD card needed. They survive restarts, power cuts and firmware updates over Wi-Fi, SD card or PlatformIO. The one thing that erases them is flashing the **full** `.bin` over USB, because it covers the whole flash; with an SD card in, the settings come back from `config.txt` (except passwords and touch calibration). The visit count and the Activity list start over at each power-on; `log.csv` keeps the full history.
+**Everything is remembered.** Settings, zones, Wi-Fi, calibrations: all saved in the board's own flash about half a second after the last change, no SD card needed. They survive restarts, power cuts and firmware updates over Wi-Fi, SD card or PlatformIO. The one thing that erases them is flashing the **full** `.bin` over USB by hand, because it covers the whole flash (`Heartbeat-Flasher.exe` leaves them alone); with an SD card in, the settings come back from `config.txt` (except passwords and touch calibration). The visit count and the Activity list start over at each power-on; `log.csv` keeps the full history.
 
 ## Field calibration
 
@@ -281,6 +283,7 @@ It divides the voltage by 11, so 30 V becomes 2.7 V, safe for the ESP32. Then **
 | `src/firmware_image.cpp`, `src/ota.cpp`, `src/firmware_tag.cpp` | Checking and installing firmware files; the tag every build carries; rollback |
 | `src/storage.cpp`, `src/touch.cpp`, `src/outputs.cpp`, `src/radar.cpp` | SD card, touch panel, LED/speaker/battery, radar serial link |
 | `tools/device_sim/` | Runs the firmware's own `src/net.cpp` and web server on a computer, with a pretend radio, for the tests below |
+| `windows-flasher/` | `Heartbeat-Flasher.exe`: gets the newest firmware from GitHub and installs it over USB (tested on Windows with emulated boards) |
 | `web/index.html` | The web app (packed into `include/web_page.h` at build time by `tools/embed_web.py`) |
 
 **Tests**, all run by GitHub Actions on every push:
