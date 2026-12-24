@@ -103,7 +103,14 @@ def main():
             page.wait_for_function("document.querySelector('select[data-k=filter]').value=='custom'", timeout=4000)
             page.locator("select[data-k=filter]").scroll_into_view_if_needed()
             page.select_option("select[data-k=filter]", "medium")
-            time.sleep(1)
+            # The page gets the settings again half a second later. A slider that's being dragged meanwhile stays.
+            page.evaluate("""() => {const e = window.slider = document.querySelector('input[data-k=brightness]');
+                             e.focus(); e.value = 55; e.dispatchEvent(new Event('input'))}""")
+            page.wait_for_function("document.querySelector('select[data-k=sensitivity]').value=='normal'", timeout=4000)
+            assert page.evaluate("slider.isConnected && slider.value == 55"), "the slider was taken away while it was dragged"
+            page.evaluate("slider.dispatchEvent(new Event('change'))")
+            wait_setting("brightness", lambda v: v == "55")
+            page.evaluate("slider.blur()")
 
             page.click("nav button[data-s=zones]")
             time.sleep(0.5)

@@ -33,13 +33,13 @@ def check(ok, what):
 
 
 class Sim:
-    def __init__(self, exe):
+    def __init__(self, exe, *settings):
         with socket.socket() as s:
             if s.connect_ex(("127.0.0.1", PORT)) == 0:
                 raise SystemExit("something else is already using port %d" % PORT)
         self.err = tempfile.NamedTemporaryFile(delete=False).name
         with open(self.err, "w") as err:
-            self.p = subprocess.Popen([exe], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=err, text=True)
+            self.p = subprocess.Popen([exe, *settings], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=err, text=True)
         atexit.register(self.p.kill)  # never leave one behind to answer the next run's requests
         for _ in range(50):
             try:
@@ -233,6 +233,7 @@ def main():
     check(wait(lambda: sim.json("/api/wifi")["state"] == "connecting", 2), "the same password again: tries again")
     sim.post("/api/wifi", {"ssid": "Home", "password": "secret123"})
     check(wait(lambda: sim.json("/api/wifi")["state"] == "connected", 6), "the right password connects")
+    check(sim.log().count("Can't join") == 1, "... at the first try")
     check("on=1 stops=0" in sim.ask("ap"), "... without ever dropping the phone from the hotspot")
     sim.say("home down")
     check(wait(lambda: sim.json("/api/wifi")["state"] == "failed", 66), "home network gone for a minute: hotspot on")
@@ -248,6 +249,14 @@ def main():
     sim.say("quit")
     sim.p.wait(5)
     log = sim.log()
+
+    # --- switched on with a home network already saved
+    sim = Sim(exe, "wifi_ssid=Home", "wifi_password=secret123", "wifi=home")
+    check(wait(lambda: sim.json("/api/wifi")["state"] == "connected", 6), "switched on at home: joins by itself")
+    check("Can't join" not in sim.log() and "Hotspot" not in sim.log(), "... at the first try, without the hotspot")
+    sim.say("quit")
+    sim.p.wait(5)
+    log += sim.log()
     check("Sanitizer" not in log and "runtime error" not in log, "no memory errors")
     if FAILED:
         print(log[-3000:])

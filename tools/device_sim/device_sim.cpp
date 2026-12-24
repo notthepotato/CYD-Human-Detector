@@ -87,11 +87,18 @@ int xQueueReceive(QueueHandle_t q, void* item, uint32_t) {
 
 // ------------------------------------------------------------------ radio
 
-bool SimWifi::mode(int m) { mode_ = m; return true; }
-bool SimWifi::softAP(const char*, const char*) { ap = true; return true; }
-bool SimWifi::softAPdisconnect(bool) { apStops += ap; ap = false; return true; }
-bool SimWifi::disconnect(bool) { joinMs_ = 0; return true; }
+// These take a while on the board too. (With calls that took no time, the simulator hid a bug: a join that
+// was given up on in the same turn, because it seemed to have started after "now".)
+bool SimWifi::mode(int m) {
+  if (m != mode_) delay(40);
+  mode_ = m;
+  return true;
+}
+bool SimWifi::softAP(const char*, const char*) { delay(20); ap = true; return true; }
+bool SimWifi::softAPdisconnect(bool) { delay(20); apStops += ap; ap = false; return true; }
+bool SimWifi::disconnect(bool) { delay(5); joinMs_ = 0; return true; }
 int SimWifi::begin(const char* ssid, const char* password) {
+  delay(15);
   joinMs_ = millis();
   joinOk_ = !strcmp(ssid, "Home") && password && !strcmp(password, "secret123");
   return 0;
@@ -131,7 +138,8 @@ int readLog(uint32_t off, uint8_t* buf, size_t len) {
 
 static uint32_t randomWord() { return (uint32_t)rand(); }
 
-int main(int, char**) {
+// Arguments are settings it already has when it starts, like "wifi_ssid=Home".
+int main(int argc, char** argv) {
   signal(SIGPIPE, SIG_IGN);  // lwIP has no signals
   setvbuf(stdout, nullptr, _IOLBF, 0);
   Settings s;
@@ -140,6 +148,16 @@ int main(int, char**) {
   s.zones[0] = {ZoneType::Ignore, 120, 180, 220, 280};
   s.alertCm = 457;
   makeHotspotPassword(s.hotspotPassword, randomWord);
+  for (int i = 1; i < argc; i++) {
+    std::string arg = argv[i];
+    size_t eq = arg.find('=');
+    char why[80] = "";
+    if (eq == std::string::npos ||
+        applySetting(arg.substr(0, eq).c_str(), arg.substr(eq + 1).c_str(), s, why, sizeof why) != ConfigLine::Applied) {
+      fprintf(stderr, "can't use %s: %s\n", argv[i], why);
+      return 2;
+    }
+  }
   gLog = logHeader();
   for (int i = 0; i < 4000; i++) {
     char row[96];

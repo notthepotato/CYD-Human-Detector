@@ -955,7 +955,6 @@ void startServerOnce() {
 
 void task(void*) {
   for (;;) {
-    uint32_t now = millis();
     Config next;
     bool dirty = false;
     {
@@ -967,11 +966,14 @@ void task(void*) {
       }
     }
     if (dirty) applyConfig(next);
-    tickWifi(now);
+    // Read the clock here, not before applyConfig(): starting to join takes tens of milliseconds, and a
+    // join that began after "now" would look 49 days old and be given up on at once.
+    tickWifi(millis());
     if (gScanning && WiFi.scanComplete() >= 0) {
       gScanning = false;
       gScanMs = millis();
     }
+    const uint32_t now = millis();
     static uint32_t lastInfoMs = 0;
     if (dirty || now - lastInfoMs >= 250) {
       lastInfoMs = now;

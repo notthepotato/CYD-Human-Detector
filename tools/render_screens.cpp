@@ -70,7 +70,7 @@ struct Scene {
 
   Scene() {
     ui.begin(&settings);
-    status.version = "2.4.0";
+    status.version = "2.4.1";
     status.built = "2026-12-23 21:05 UTC";
     status.radar.settings = &settings;
     status.radar.radarConnected = true;
@@ -285,7 +285,7 @@ int main(int argc, char** argv) {
 
     s.status.sdCard = true;
     s.status.sdUpdateFound = true;
-    snprintf(s.status.sdUpdateVersion, sizeof(s.status.sdUpdateVersion), "2.4.0");
+    snprintf(s.status.sdUpdateVersion, sizeof(s.status.sdUpdateVersion), "2.4.1");
     s.ui.openPage(ui::Ui::Page::Updates);
     s.shot("settings-updates");
 
@@ -354,7 +354,7 @@ int main(int argc, char** argv) {
         {"Wi-Fi: joining Home...", view::Tone::Dim},
         {"Updated from 2.0.0", view::Tone::Good},
     };
-    view::drawSplash(gCanvas, "2.4.0", lines, 3);
+    view::drawSplash(gCanvas, "2.4.1", lines, 3);
     save("splash");
   }
   printf("done\n");

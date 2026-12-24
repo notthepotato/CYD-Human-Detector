@@ -324,9 +324,20 @@ function control(f){
     return row(`<input type="range" data-k="${k}" data-dist min="${min}" max="${max}" step="${step}" value="${val}"><span class="v" data-for="${k}">${val} ${feet?"ft":"m"}</span>`)}
   help=f[5]||"";const step=f[6]||1,unit=f[7]||"";
   return row(`<input type="range" data-k="${k}" min="${f[3]}" max="${f[4]}" step="${step}" value="${parseFloat(v)}" data-unit="${unit}"><span class="v" data-for="${k}">${parseFloat(v)}${unit}</span>`)}
-function buildForm(){
-  $("#form").innerHTML=FORM.map(([g,items])=>`<div class="card"><h2>${g}</h2>${items.map(control).join("")}${g=="Alerts & LED"?`<div class="btns"><button class="b" data-act="test_beep">Test beep</button></div>`:""}</div>`).join("");
-  bindInputs($("#form"));syncLiveToggles()}
+// Later changes are put in place, one row at a time: rebuilding it all would drop a slider that's being
+// dragged and close a list that's open.
+function buildForm(force){
+  const f=$("#form"),n=document.createElement("div");
+  n.innerHTML=FORM.map(([g,items])=>`<div class="card"><h2>${g}</h2>${items.map(control).join("")}${g=="Alerts & LED"?`<div class="btns"><button class="b" data-act="test_beep">Test beep</button></div>`:""}</div>`).join("");
+  const was=f.querySelectorAll(".row"),now=n.querySelectorAll(".row");
+  if(was.length!=now.length){f.replaceChildren(...n.children);bindInputs(f)}
+  else now.forEach((b,i)=>{const a=was[i],x=a.querySelector("[data-k]"),y=b.querySelector("[data-k]");
+    if(!force&&x&&x==document.activeElement&&/range|text|password/.test(x.type))return;
+    if(!x||!y||x.min!=y.min||x.max!=y.max||x.placeholder!=y.placeholder||(x.options&&x.textContent!=y.textContent)){
+      if(a.innerHTML!=b.innerHTML){a.replaceWith(b);bindInputs(b)}return}
+    if(x.type=="checkbox")x.checked=y.checked;else if(x.value!=y.value)x.value=y.value;
+    const v=a.querySelector("[data-for]");if(v)v.textContent=b.querySelector("[data-for]").textContent});
+  syncLiveToggles()}
 function syncLiveToggles(){$$('#live [data-k]').forEach(i=>i.checked=S[i.dataset.k]=="on")}
 function valueOf(i){if(i.type=="checkbox")return i.checked?"on":"off";if(i.dataset.dist!=null)return i.value+(feet?" ft":" m");return i.value}
 // A filter level changes several settings, and changing one of those makes it Custom: fetch them again.
@@ -336,7 +347,7 @@ async function save(k,v){
   const old=S[k];S[k]=v;
   const r=await api("/api/settings",{[k]:v}).catch(()=>({error:"No connection"}));
   if(r.ok){toast("Saved");if(k=="units"){feet=v=="ft";buildForm()}if(k=="web_password")S.web_password_set=!!v;if(FILTERS.includes(k))setTimeout(reloadSettings,500)}
-  else{S[k]=old;toast((r.errors&&r.errors[k])||r.error||"Not saved",1);buildForm()}}
+  else{S[k]=old;toast((r.errors&&r.errors[k])||r.error||"Not saved",1);buildForm(true)}}
 function bindInputs(root){
   root.querySelectorAll("[data-k]").forEach(i=>{
     const k=i.dataset.k;
