@@ -170,8 +170,9 @@ def main():
     if "Guru Meditation" in log2 or "Backtrace:" in log2:
         problems.append("crashed on the second start")
 
-    # Change settings, cut the power about a second later, and see that they're all there afterwards.
-    typed = console(qemu, image, ["%s = %s" % kv for kv in CHANGED.items()], 1.0)
+    # Change settings, cut the power 2 seconds later, and see that they're all there afterwards. (They're
+    # saved after 0.6 to 0.8 s, but a busy computer runs the emulator slower than real time.)
+    typed = console(qemu, image, ["%s = %s" % kv for kv in CHANGED.items()], 2.0)
     if typed.count("OK") != len(CHANGED):
         problems.append("settings typed over USB weren't all accepted:\n" + typed[-600:])
     kept = console(qemu, image, ["show"], 0.2)
