@@ -62,6 +62,8 @@ A standalone people detector built from two cheap parts: the **ESP32-2432S028R "
 - **Power it from VIN on P1, not the 3.3 V pin on CN1.** The radar needs 5 V; its TX/RX signals are 3.3 V, right for the ESP32.
 - **RD-03D: check the pin order before you power it.** It differs between modules, and wire colors mean nothing. Go by the labels on the radar's board.
 
+**Something to hold it:** a [printable desk stand](case/README.md), drawn from the published board size but not printed yet.
+
 ## Installing the firmware
 
 ### The first time (or coming from version 1.x): USB
