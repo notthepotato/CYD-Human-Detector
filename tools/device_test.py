@@ -13,6 +13,7 @@ import base64
 import http.client
 import json
 import os
+import re
 import random
 import socket
 import subprocess
@@ -80,7 +81,7 @@ class Sim:
             h["X-Detector"] = "1"
         if cut:
             s = socket.create_connection(("127.0.0.1", PORT))
-            s.sendall(("POST /api/update HTTP/1.1\r\nHost: x\r\n%s\r\nContent-Length: %d\r\n\r\n" % (
+            s.sendall(("POST /api/update HTTP/1.1\r\nHost: 127.0.0.1\r\n%s\r\nContent-Length: %d\r\n\r\n" % (
                 "\r\n".join("%s: %s" % kv for kv in h.items()), len(body))).encode() + body[:cut])
             time.sleep(0.3)
             s.close()
@@ -141,7 +142,7 @@ def main():
     idle = [socket.create_connection(("127.0.0.1", PORT)) for _ in range(4)]
     time.sleep(0.1)
     check(timed(lambda: sim.get("/api/status")) < 0.5, "4 idle connections don't hold up a request")
-    idle[0].sendall(b"GET /api/wifi HTTP/1.1\r\nHost: x\r\n\r\n")
+    idle[0].sendall(b"GET /api/wifi HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n")
     idle[0].settimeout(2)
     check(b"200 OK" in idle[0].recv(400), "an idle connection still works when it's finally used")
     idle += [socket.create_connection(("127.0.0.1", PORT)) for _ in range(8)]
@@ -152,7 +153,7 @@ def main():
     # --- live view
     live = [socket.create_connection(("127.0.0.1", PORT)) for _ in range(3)]
     for s in live:
-        s.sendall(b"GET /events HTTP/1.1\r\nHost: x\r\n\r\n")
+        s.sendall(b"GET /events HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n")
     time.sleep(1.5)
     live[0].settimeout(2)
     text = live[0].recv(65536).decode()
@@ -201,6 +202,29 @@ def main():
             s.sendall(b"GET / HTTP/1.1\r\nAuthorization: Basic " + b"A" * rng.randrange(400) + b"\r\n\r\n")
         s.close()
     check(sim.get("/api/status")[0] == 200, "still fine after 150 junk requests")
+
+    # --- a web site that points its own name at the detector
+    evil = {"Host": "humandetector.evil.example"}
+    check(sim.get("/api/status", **evil)[0] == 403 and sim.get("/api/config.txt", **evil)[0] == 403 and sim.get("/", **evil)[0] in (302, 403),
+          "another site's name for it is refused")
+    check(sim.post("/api/action", {"do": "restart"}, **evil)[0] == 403, "... also with the web app's header")
+    check(all(sim.get("/api/status", Host=h)[0] == 200 for h in ("192.168.1.77", "192.168.4.1:80", "HumanDetector.local", "humandetector", "humandetector.lan")),
+          "its own names and addresses work")
+
+    # --- long bodies
+    def rss():
+        return int(re.search(r"VmHWM:\s+(\d+)", open("/proc/%d/status" % sim.p.pid).read())[1])
+    before = rss()
+    big = b"units=ft&x=" + b"a" * (40 << 20)
+    results = []
+    for path in ("/api/settings", "/api/nothing", "/api/action"):
+        try:
+            results.append(sim.request("POST", path, big, {"Content-Type": "application/x-www-form-urlencoded"}, 60)[0])
+        except OSError:
+            results.append(None)
+    check(results == [413] * 3, "a 40 MB form is refused (%s)" % results)
+    check(rss() - before < 4000, "... without keeping it in memory (%d KB more)" % (rss() - before))
+    check(sim.post("/api/settings", {"units": "ft"})[0] == 200, "ordinary ones still work")
 
     # --- the log
     status, data, _ = sim.get("/api/log.csv")

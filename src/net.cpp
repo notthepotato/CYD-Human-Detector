@@ -421,7 +421,31 @@ void updateInfo() {
 
 // ------------------------------------------------------------------ web app
 
+// Is this request for the detector by one of its own names? A web site can point its own name at the
+// detector's address, and the browser then lets that site's page read and change everything here, header
+// or not. It can't do that with a bare address or with names that only exist on a home network.
+bool calledByName() {
+  String host = gServer.hostHeader();
+  const int colon = host.indexOf(':');
+  if (colon >= 0) host = host.substring(0, colon);
+  host.toLowerCase();
+  if (host.endsWith(".")) host = host.substring(0, host.length() - 1);
+  IPAddress ip;
+  if (!host.length() || host == "localhost" || ip.fromString(host)) return true;  // browsers always send it
+  String own = gActive.hostname;
+  own.toLowerCase();
+  if (host == own) return true;
+  for (const char* end : {".local", ".lan", ".home", ".internal", ".home.arpa", ".localdomain"}) {
+    if (host == own + end) return true;
+  }
+  return false;
+}
+
 bool authorized() {
+  if (!calledByName()) {
+    gServer.send(403, "text/plain", String("Open the detector by its address, or as http://") + gActive.hostname + ".local");
+    return false;
+  }
   if (!gActive.webPassword[0]) return true;
   if (gServer.authenticate("admin", gActive.webPassword)) return true;
   gServer.requestAuthentication(BASIC_AUTH, "Human Detector", "Password needed (user name: admin)");
@@ -429,6 +453,7 @@ bool authorized() {
 }
 
 void sendJson(int code, const String& body);
+void handleCaptive();
 
 // For requests that change something. The web app sends X-Detector with them; a browser won't let any
 // other web site do that, so a page you happen to visit can't change settings behind your back.
@@ -453,9 +478,14 @@ void post(Command c, const char* key = "", const char* value = "") {
 }
 
 void handleRoot() {
+  if (gApOn && !calledByName()) {  // a phone on the hotspot looking for the internet
+    handleCaptive();
+    return;
+  }
   if (!authorized()) return;  // asked here, the browser remembers it for everything the page loads
   gServer.sendHeader("Content-Encoding", "gzip");
   gServer.sendHeader("Cache-Control", "no-cache");
+  gServer.sendHeader("X-Frame-Options", "DENY");  // no other site can show it and steer your taps
   gServer.send_P(200, "text/html", (const char*)kWebPageGz, kWebPageGzLen);
 }
 
@@ -803,7 +833,7 @@ void handleUpload() {
     case UPLOAD_FILE_START: {
       gUploadOk = false;
       gUploadMessage[0] = '\0';
-      gUploadRejected = !gServer.hasHeader("X-Detector") ||
+      gUploadRejected = !gServer.hasHeader("X-Detector") || !calledByName() ||
                         (gActive.webPassword[0] && !gServer.authenticate("admin", gActive.webPassword));
       if (gUploadRejected) return;
       delete gStream;
@@ -943,21 +973,49 @@ void pushLive(uint32_t now) {
   }
 }
 
+// First in line for everything that's posted. The web server reads a whole body into memory before it asks
+// for a password, however long it is, and a few hundred KB would use up all there is. Longer ones than
+// the web app ever sends go through its small "raw" buffer instead, and are refused.
+class LongPosts : public RequestHandler {
+ public:
+  using RequestHandler::canHandle;
+  using RequestHandler::canRaw;
+  bool canHandle(WebServer&, HTTPMethod method, const String& uri) override {
+    return method != HTTP_GET && uri != "/api/update";  // that one never keeps the body
+  }
+  bool canRaw(WebServer& server, const String&) override { return server.clientContentLength() > kLongest; }
+  bool handle(WebServer& server, HTTPMethod method, const String& uri) override {
+    if (server.clientContentLength() > kLongest) {
+      server.send(413, "text/plain", "Too long");
+    } else if (method == HTTP_POST && uri == "/api/settings") {
+      handleSettingsPost();
+    } else if (method == HTTP_POST && uri == "/api/wifi") {
+      handleWifiPost();
+    } else if (method == HTTP_POST && uri == "/api/action") {
+      handleAction();
+    } else {
+      handleNotFound();
+    }
+    return true;
+  }
+
+ private:
+  static constexpr int kLongest = 4096;
+};
+
 void startServerOnce() {
   if (gServerStarted) return;
   static const char* kHeaders[] = {"Authorization", "X-Detector"};
   gServer.collectHeaders(kHeaders, 2);
+  gServer.addHandler(new LongPosts());
   gServer.on("/", HTTP_GET, handleRoot);
   gServer.on("/api/status", HTTP_GET, handleStatus);
   gServer.on("/api/settings", HTTP_GET, handleSettingsGet);
-  gServer.on("/api/settings", HTTP_POST, handleSettingsPost);
   gServer.on("/api/config.txt", HTTP_GET, handleConfigTxt);
   gServer.on("/api/log.csv", HTTP_GET, handleLog);
   gServer.on("/api/debug.txt", HTTP_GET, handleDebugLog);
   gServer.on("/api/scan", HTTP_GET, handleScan);
   gServer.on("/api/wifi", HTTP_GET, handleWifiGet);
-  gServer.on("/api/wifi", HTTP_POST, handleWifiPost);
-  gServer.on("/api/action", HTTP_POST, handleAction);
   gServer.on("/api/update", HTTP_POST, handleUploadDone, handleUpload);
   gServer.on("/events", HTTP_GET, handleEvents);
   for (const char* path : {"/generate_204", "/gen_204", "/hotspot-detect.html", "/library/test/success.html",

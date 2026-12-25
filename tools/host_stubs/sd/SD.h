@@ -22,6 +22,12 @@ struct FakeCard {
   bool started = false;    // since it was put in: a card needs starting again after losing power
   int writesUntilCut = -1;  // the power goes at this change to the card (-1: never)
   int starts = 0;
+  size_t space = (size_t)-1;  // bytes that fit on it
+  size_t used(const std::string& but) const {
+    size_t n = 0;
+    for (auto& f : files) n += f.first == but ? 0 : f.second.size();
+    return n;
+  }
 
   bool works() const { return inserted && started; }
   void change() {
@@ -87,7 +93,8 @@ class File {
   void close() {  // what was written only counts now, like on a real card
     if (h_ && h_->mode != 'r' && card.works()) {
       card.change();
-      card.files[h_->path] = h_->data;
+      const size_t room = card.space - std::min(card.space, card.used(h_->path));  // full: cut off, without an error
+      card.files[h_->path] = h_->data.substr(0, room);
     }
     h_.reset();
   }

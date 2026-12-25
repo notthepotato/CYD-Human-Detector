@@ -201,6 +201,28 @@ static void testDebugLog() {
   CHECK(card.files["/detector/debug.txt"] == "new\n" && card.files["/detector/debug-old.txt"].size() == 5 * 1024 * 1024);
 }
 
+static void testFullCard() {
+  card = FakeCard();
+  storage::begin();
+  const std::string good(3000, 'g'), better(3100, 'b');
+  CHECK(storage::writeConfig(good.c_str()));
+  card.space = card.used("") + 1000;
+  CHECK(!storage::writeConfig(better.c_str()));  // doesn't fit next to the old one
+  CHECK(card.files[kConfig] == good && !card.files.count("/detector/config.new"));
+
+  // The debug log makes room for the visits.
+  card = FakeCard();
+  storage::begin();
+  CHECK(storage::appendLog("one\n"));
+  card.files["/detector/debug-old.txt"] = std::string(5000, 'x');
+  card.space = card.used("") + 2;
+  CHECK(storage::appendLog("two\n"));
+  CHECK(has(card.files[kLog], "one\n") && has(card.files[kLog], "\ntwo\n") && !card.files.count("/detector/debug-old.txt"));
+  card.space = card.used("");  // nothing left to delete
+  CHECK(!storage::appendLog("three\n") && !storage::appendDebug("x\n", 2));
+  CHECK(has(card.files[kLog], "\ntwo\n"));
+}
+
 int main() {
   testNeverHadACard();
   testPulledOutAndPutBack();
@@ -210,6 +232,7 @@ int main() {
   testUpdates();
   testNoticesItsGone();
   testDebugLog();
+  testFullCard();
   if (failures) {
     printf("%d of %d storage checks failed\n", failures, checks);
     return 1;

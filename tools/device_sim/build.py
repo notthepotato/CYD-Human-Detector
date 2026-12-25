@@ -44,7 +44,7 @@ def main():
                                                "middleware/AuthenticationMiddleware.cpp", "middleware/CorsMiddleware.cpp",
                                                "middleware/LoggingMiddleware.cpp")]
     c_sources = take(core, ["stdlib_noniso.c", "libb64/cencode.c", "libb64/cdecode.c"])
-    flags = ["-g", "-O1", "-w", "-fsanitize=address,undefined", "-DWEB_PORT=" + PORT, "-DARDUINO=10812", "-DESP32", "-I" + os.path.join(HERE, "shim"), "-I" + inc,
+    flags = ["-g", "-O1", "-w", "-fsanitize=address,undefined", "-DWEB_PORT=" + PORT, "-DWEBSERVER_MAX_POST_ARG_LEN=512", "-DARDUINO=10812", "-DESP32", "-I" + os.path.join(HERE, "shim"), "-I" + inc,
              "-I" + os.path.join(ROOT, "include"), "-I" + web, "-I" + os.path.join(inc, "libb64")]
     objs = []
     for c in c_sources:

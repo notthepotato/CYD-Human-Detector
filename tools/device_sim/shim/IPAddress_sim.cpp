@@ -26,3 +26,12 @@ extern "C" char* utoa(unsigned v, char* out, int base) { return ultoa(v, out, ba
 extern "C" char* itoa(int v, char* out, int base) { return ltoa(v, out, base); }
 #include "http_parser.h"
 extern "C" const char* http_method_str(enum http_method m) { return m == HTTP_GET ? "GET" : m == HTTP_POST ? "POST" : "OTHER"; }
+
+bool IPAddress::fromString(const char* s) {
+  unsigned v[4];
+  char rest;
+  if (sscanf(s, "%3u.%3u.%3u.%3u%c", &v[0], &v[1], &v[2], &v[3], &rest) != 4) return false;
+  for (unsigned x : v) if (x > 255) return false;
+  *this = IPAddress(v[0], v[1], v[2], v[3]);
+  return true;
+}

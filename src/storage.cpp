@@ -64,6 +64,31 @@ bool readAt(File& f, uint32_t offset, uint8_t* buf, size_t len) {
   return f.read(buf, len) == (int)len;
 }
 
+uint32_t sizeOf(const char* path) {
+  File f = SD.open(path, FILE_READ);
+  if (!f) return 0;
+  uint32_t n = f.size();
+  f.close();
+  return n;
+}
+
+// Adds to the end of a file, and looks if it got there: on a full card, writing and closing seem to work.
+bool append(const char* path, const char* text, size_t len) {
+  const uint32_t before = SD.exists(path) ? sizeOf(path) : 0;
+  File f = SD.open(path, FILE_APPEND);
+  if (!f) return false;
+  f.write((const uint8_t*)text, len);
+  f.close();  // close every time so pulling the power loses at most this
+  return sizeOf(path) >= before + len;
+}
+
+// The debug log mustn't cost anyone their visit log or settings: its older half goes first when the card is full.
+bool makeRoom() {
+  if (!SD.exists(kOldDebugPath)) return false;
+  Serial.println("SD card full: deleting debug-old.txt");
+  return SD.remove(kOldDebugPath);
+}
+
 void inspect(const char* path, UpdateFile& out) {
   File f = SD.open(path, FILE_READ);
   if (!f) return;
@@ -161,7 +186,8 @@ bool writeConfig(const char* text) {
   size_t n = strlen(text);
   bool ok = f.write((const uint8_t*)text, n) == n;
   f.close();
-  if (!ok) {
+  // On a full card only part of it is there, and nothing said so. That mustn't replace the good one.
+  if (!ok || sizeOf(kConfigNewPath) != n) {
     SD.remove(kConfigNewPath);
     return false;
   }
@@ -198,18 +224,24 @@ static bool addRow(const char* row) {
   }
   gLogChecked = true;
 
-  File f = SD.open(kLogPath, FILE_APPEND);
-  if (!f) return false;
-  if (isNew) f.print(logHeader());
-  size_t written = f.print(row);
-  f.close();  // close every time so pulling the power loses at most one row
-  return written > 0;
+  if (isNew && !append(kLogPath, logHeader(), strlen(logHeader()))) {
+    SD.remove(kLogPath);  // half a header would look like another version's log
+    return false;
+  }
+  // A row that was cut off, by a full card or a power cut, mustn't swallow this one.
+  uint8_t last = '\n';
+  if (File f = SD.open(kLogPath, FILE_READ)) {
+    if (f.size() && f.seek(f.size() - 1)) f.read(&last, 1);
+    f.close();
+  }
+  if (last != '\n' && !append(kLogPath, "\n", 1)) return false;
+  return append(kLogPath, row, strlen(row));
 }
 
 bool appendLog(const char* row) {
   Guard g;
   if (gStatus == Status::Ready) {
-    if (addRow(row)) return true;
+    if (addRow(row) || (makeRoom() && addRow(row))) return true;
   } else if (!gHadCard || millis() - gLastRetryMs < kRetryMs) {
     return false;
   }
@@ -226,18 +258,11 @@ bool appendLog(const char* row) {
 bool appendDebug(const char* text, size_t len) {
   Guard g;
   if (gStatus != Status::Ready) return false;
-  File f = SD.open(kDebugPath, FILE_APPEND);
-  if (!f) return false;
-  if (f.size() > kMaxLogBytes) {
-    f.close();
+  if (SD.exists(kDebugPath) && sizeOf(kDebugPath) > kMaxLogBytes) {
     SD.remove(kOldDebugPath);
     SD.rename(kDebugPath, kOldDebugPath);
-    f = SD.open(kDebugPath, FILE_APPEND);
-    if (!f) return false;
   }
-  size_t written = f.write((const uint8_t*)text, len);
-  f.close();
-  return written == len;
+  return append(kDebugPath, text, len) || (makeRoom() && append(kDebugPath, text, len));
 }
 
 void poll(uint32_t nowMs) {

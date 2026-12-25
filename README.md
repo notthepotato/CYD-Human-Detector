@@ -207,7 +207,7 @@ The web app: **Live** (the radar, people, nearest distance, visits; it says **NO
 
 On home Wi-Fi the detector sets its clock from the internet, so the log and the visit list show real times (set your time zone in the web app's Settings › Network; Pacific by default).
 
-**Web app password:** none by default: anyone on your Wi-Fi (or with the hotspot password) can open it. Set one in Settings › Network; the browser then asks for it (user name **admin**).
+**Web app password:** none by default: anyone on your Wi-Fi (or with the hotspot password) can open it. Set one in Settings › Network; the browser then asks for it (user name **admin**). The web app only opens by the detector's address or its own name (`http://<name>.local`, or with your router's `.lan`, `.home` and the like), so that other web sites can't reach it through your browser.
 
 ## Home Assistant
 

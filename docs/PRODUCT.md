@@ -45,8 +45,16 @@ Other countries have their own rules (CE in the EU, UKCA in the UK, ISED in Cana
 | Settings survive power cuts and updates | Done |
 | Nothing leaves the house: no cloud, no account | Done. (On home Wi-Fi it asks internet time servers for the time.) |
 | Web app password | Off until the owner sets one. Consider requiring one. |
+| Other web sites kept out of the web app | Done: it only answers to its own address and names, and no site can show it inside a page |
 | Updates checked for *who made them* | **Not done.** An update is checked for the right type, not a signature, so anyone who can open the web app could install their own. |
 | Tested for weeks on real hardware | **Not done.** So far it's tests on a computer and in an emulator. |
+
+**Still to decide, because each one costs the owner or you something:**
+
+- **A web app password from the start.** Now anyone on the same Wi-Fi can open it. A password on a sticker, like a router's, would fix that, but each unit needs its own sticker.
+- **Signed updates.** Only your updates would install. You'd have to keep a secret key safe for as long as you sell it: if it's lost, units already sold can't be updated.
+- **Encryption.** The web app and the Home Assistant link aren't encrypted, so someone already on the same Wi-Fi may be able to read the passwords. Encrypting the web app makes browsers show a warning on a home network.
+- **Password guessing.** Nothing slows down someone trying many web app passwords. A long one is enough for now.
 
 ## 5. What you say about it
 

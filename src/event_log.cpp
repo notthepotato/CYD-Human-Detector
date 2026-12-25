@@ -24,10 +24,14 @@ void add(const char* line) {
   Guard g;
   if (!gText) return;
   char stamp[48];
+  static uint32_t lastMs = 0, rounds = 0;  // millis() starts over every 49.7 days
   const uint32_t ms = millis();
+  if (ms < lastMs) rounds++;
+  lastMs = ms;
+  const uint64_t total = ((uint64_t)rounds << 32) + ms;
   int n = 0;
   if (gLost) n = snprintf(stamp, sizeof(stamp), "(%u lines lost)\n", gLost);
-  n += snprintf(stamp + n, sizeof(stamp) - n, "%lu.%03lu ", (unsigned long)(ms / 1000), (unsigned long)(ms % 1000));
+  n += snprintf(stamp + n, sizeof(stamp) - n, "%lu.%03lu ", (unsigned long)(total / 1000), (unsigned long)(total % 1000));
   const size_t len = strlen(line);
   if (gUsed + n + len + 1 > kSize) {
     gLost++;
