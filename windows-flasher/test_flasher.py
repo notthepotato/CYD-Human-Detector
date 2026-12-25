@@ -157,11 +157,23 @@ for name, said, wanted in (
         ("unplugged halfway", "ClearCommError failed (PermissionError(13, 'The device does not recognize the command.', None, 22))", "disconnected from USB"),
         ("in use", "Could not open COM7, the port is busy or doesn't exist.\n(could not open port 'COM7': PermissionError(13, 'Access is denied.', None, 5))", "Another program"),
         ("silent", "Failed to connect to ESP32: No serial data received.", "BOOT button"),
-        ("another chip", "This chip is ESP32-S3, not ESP32. Wrong chip argument?", "different chip")):
+        ("another chip", "This chip is ESP32-S3, not ESP32. Wrong chip argument?", "another kind of board")):
     with open(os.path.join(out, "said.txt"), "w") as f:
         f.write(said)
     subprocess.run([exe, "--test-explain", os.path.join(out, "said.txt"), os.path.join(out, "means.txt")], timeout=60)
     need(wanted in open(os.path.join(out, "means.txt"), encoding="utf-8").read(), "explains a board that's " + name)
+
+# Which ports are offered: a sensor, a board with its own USB in bootloader mode, and one that Windows
+# hasn't described yet, but not Bluetooth
+with open(os.path.join(out, "devices.txt"), "w") as f:
+    f.write("\n".join(["USB\\VID_303A&PID_1001&MI_00\\7&1|USB Serial Device (COM9)|0", "USB\\VID_303A&PID_1001&MI_02\\7&1|USB JTAG/serial debug unit|28",
+                       "USB\\VID_1A86&PID_7523\\5&2|USB-SERIAL CH340 (COM12)|0", "BTHENUM\\{00001101}|Standard Serial over Bluetooth link (COM3)|0",
+                       "COM3", "COM9", "COM12", "COM14"]))
+subprocess.run([exe, "--test-boards", os.path.join(out, "devices.txt"), os.path.join(out, "boards.txt")], timeout=60)
+listed = open(os.path.join(out, "boards.txt"), encoding="utf-8").read()
+print(listed)
+need(listed.splitlines() == ["COM12  -  CH340 USB chip [likely]", "COM9  -  Espressif chip with its own USB [built in]", "COM14  -  Serial port", "missing: "],
+     "lists boards in bootloader mode too")
 
 log = os.path.join(out, "ports.log")
 subprocess.run([exe, "--log", log], timeout=60)

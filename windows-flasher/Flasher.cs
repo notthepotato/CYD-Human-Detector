@@ -56,6 +56,11 @@ namespace HeartbeatFlasher
         void Run(string esptool, string port, string command, string success, int size)
         {
             if (Emulated) { Try(esptool, Options(port, 115200, "no-reset", "no-reset") + command, success, size); return; }
+            // First without a reset, which would take a board that's already in bootloader mode out of it. That
+            // takes two seconds when it isn't.
+            try { Try(esptool, Options(port, 460800, "no-reset") + " --connect-attempts 2" + command, success, size); return; }
+            catch (Silent) { Log("It isn't in bootloader mode yet: resetting it into that."); }
+            catch (Garbled) { Log("Resetting it."); }
             try { Try(esptool, Options(port, 460800) + command, success, size); }
             catch (Garbled)
             {
@@ -73,6 +78,12 @@ namespace HeartbeatFlasher
         class Garbled : Problem
         {
             public Garbled() : base("The connection to the board broke off. Try another USB cable or port, then try again. The board isn't harmed.") { }
+        }
+
+        /// <summary>There's a port, but no answer from a bootloader.</summary>
+        class Silent : Problem
+        {
+            public Silent() : base("The board didn't answer. Hold its BOOT button (on the back), try again, and let go once it gets going.") { }
         }
 
         void Try(string esptool, string arguments, string success, int size)
@@ -131,9 +142,9 @@ namespace HeartbeatFlasher
             if (Has("port is busy") || Has("Access is denied") || Has("PermissionError") || Has("Could not open"))
                 return new Problem("Another program is using the board. Close anything that shows its serial output (PlatformIO, Arduino, PuTTY) and try again.");
             if (Has("Failed to connect"))
-                return new Problem("The board didn't answer. Hold its BOOT button (on the back), try again, and let go once it gets going.");
+                return new Silent();
             if (Has("This chip is") || Has("not ESP32"))
-                return new Problem("That's not the detector: it has a different chip. Pick another port.");
+                return new Problem("This is another kind of board: its chip isn't the original ESP32 that the sensor has, so the firmware can't run on it. Nothing was changed on it.");
             return new Garbled();
         }
     }

@@ -173,7 +173,7 @@ namespace HeartbeatFlasher
             looking = true;
             InBackground(listBoards,
                 found => { looking = false; if (!busy) ShowBoards(found.Item1, found.Item2); },
-                e => { looking = false; AddLog("Looking for boards: " + e.Message); watch.Stop(); boardNote.Text = "Windows couldn't list its USB devices. Close this and open it again."; });
+                e => { looking = false; AddLog("Looking for boards: " + e.Message); });     // it looks again in a moment
         }
 
         void ShowBoards(List<Board> found, string missing)
@@ -229,6 +229,7 @@ namespace HeartbeatFlasher
             boardNote.Text = missingDriver != null && boards.Items.Count == 0 ? "It's plugged in, but Windows has no driver for its " + missingDriver + "."
                 : boards.Items.Count == 0 ? "Nothing found yet. If it's plugged in, try another cable: some only charge."
                 : board == null ? "Choose which one is the sensor."
+                : board.BuiltIn ? "This board's chip has its own USB. The sensor's doesn't, so this is another board: the firmware can't run on it."
                 : board.Likely ? "Found it." : "This may not be the sensor. Check before installing.";
             driver.Visible = missingDriver != null && boards.Items.Count == 0;
             driver.Text = "Get the driver";
