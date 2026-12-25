@@ -94,7 +94,7 @@ for name, (code, text, firmware, image) in results.items():
     need(now[:len(firmware)] == firmware, name + ": the rest is exactly the firmware")
 
     log = os.path.join(out, name + "-boot.txt")
-    for attempt in range(2):
+    for attempt in range(4):
         started = board(image, "file:" + os.path.basename(log), False)
         said = ""
         for _ in range(60):
@@ -104,15 +104,39 @@ for name, (code, text, firmware, image) in results.items():
                 break
         started.kill()
         started.wait(10)
-        if said.strip():
+        if "Ready." in said or (said.strip() and ("Human Detector" in said or "Cache error" not in said)):
             break
-        print("%s: the emulator itself didn't start: once more" % name)  # now and then, on GitHub's Windows
+        # Now and then, on a busy computer, the emulator doesn't start, or crashes in the ESP32's own start-up
+        # code: an empty Arduino sketch does the same in it. Only that is tried again.
+        print("%s: the emulator itself %s: once more" % (name, "crashed" if said.strip() else "didn't start"), flush=True)
     if "Ready." not in said:
         print("----- %s printed\n%s\n-----" % (name, said[-3000:]))
     version = firmware[0x10130:0x10140].split(b"\0")[0].decode()
     need(re.search(r"Human Detector " + re.escape(version), said) and "Ready." in said, name + ": Human Detector %s starts" % version)
     need("Settings from the flasher loaded" in said and "ignored" not in said, name + ": it takes the battery over")
     need(open(image, "rb").read()[NOTE:NOTE + 4096] == b"\xFF" * 4096, name + ": and wipes it, so it's only used once")
+
+# Erasing a board wipes all of it
+image = os.path.join(out, "wipe.bin")
+with open(image, "wb") as f:
+    f.write(b"\x5A" * FLASH)
+port = free_port()
+qemu_run = board(image, "tcp:127.0.0.1:%d,server=on,wait=off" % port, True)
+time.sleep(3)
+log = os.path.join(out, "wipe.log")
+code = subprocess.run([exe, "--port", "socket://127.0.0.1:%d" % port, "--emulated", "--erase-only", "--log", log,
+                       "--folder", os.path.join(out, "downloads-erase")], timeout=300).returncode
+time.sleep(1)
+qemu_run.kill()
+qemu_run.wait(10)
+print(open(log, encoding="utf-8", errors="replace").read())
+need(code == 0 and open(image, "rb").read() == b"\xFF" * FLASH, "erase the board: all of it is empty")
+
+# The lists in the window stay open while boards come and go
+log = os.path.join(out, "lists.log")
+code = subprocess.run([exe, "--test-lists", log], timeout=120).returncode
+print(open(log, encoding="utf-8").read())
+need(code == 0, "the lists stay open while choosing")
 
 # A battery that would put too much voltage on the pin is refused before anything is written
 log = os.path.join(out, "unsafe.log")

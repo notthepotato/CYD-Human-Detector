@@ -40,16 +40,28 @@ namespace HeartbeatFlasher
                     File.WriteAllBytes(file, battery.Note());
                     files += " 0x" + noteAddress.ToString("x") + " \"" + file + "\"";
                 }
-                string write = " write-flash" + (keepSettings ? "" : " --erase-all") + files;
-                if (Emulated) { Try(esptool, Options(port, 115200, "no-reset", "no-reset") + write, firmware.Data.Length); return; }
-                try { Try(esptool, Options(port, 460800) + write, firmware.Data.Length); }
-                catch (Garbled)
-                {
-                    Log("Trying again, slower.");
-                    Try(esptool, Options(port, 115200) + write, firmware.Data.Length);
-                }
+                Run(esptool, port, " write-flash" + (keepSettings ? "" : " --erase-all") + files, "Hash of data verified", firmware.Data.Length);
             }
             finally { try { Directory.Delete(folder, true); } catch (IOException) { } catch (UnauthorizedAccessException) { } }
+        }
+
+        /// <summary>Wipes the whole flash, so nothing that was on the board can get in the way of a new install.</summary>
+        public void Erase(string port)
+        {
+            Progress("Getting Espressif's flashing tool...", -1);
+            string esptool = Esptool.Find(p => Progress("Downloading Espressif's flashing tool (only the first time)...", p));
+            Run(esptool, port, " erase-flash", "Flash memory erased successfully", 1);
+        }
+
+        void Run(string esptool, string port, string command, string success, int size)
+        {
+            if (Emulated) { Try(esptool, Options(port, 115200, "no-reset", "no-reset") + command, success, size); return; }
+            try { Try(esptool, Options(port, 460800) + command, success, size); }
+            catch (Garbled)
+            {
+                Log("Trying again, slower.");
+                Try(esptool, Options(port, 115200) + command, success, size);
+            }
         }
 
         // Stub version 1 is the helper program esptool has loaded into ESP32s for years. The newer one doesn't
@@ -60,10 +72,10 @@ namespace HeartbeatFlasher
         /// <summary>The connection was found but broke down: worth another go at a lower speed.</summary>
         class Garbled : Problem
         {
-            public Garbled() : base("The connection to the board broke off. Try another USB cable or port, then install again. The board isn't harmed.") { }
+            public Garbled() : base("The connection to the board broke off. Try another USB cable or port, then try again. The board isn't harmed.") { }
         }
 
-        void Try(string esptool, string arguments, int size)
+        void Try(string esptool, string arguments, string success, int size)
         {
             Progress("Connecting to the board...", -1);
             Log("esptool " + arguments);
@@ -104,7 +116,7 @@ namespace HeartbeatFlasher
                 Log("esptool finished with code " + p.ExitCode);
                 string said;
                 lock (all) said = all.ToString();
-                if (p.ExitCode == 0 && said.Contains("Hash of data verified")) return;
+                if (p.ExitCode == 0 && said.Contains(success)) return;
                 throw Explain(said);
             }
         }
@@ -115,7 +127,7 @@ namespace HeartbeatFlasher
             if (Has("port is busy") || Has("Access is denied") || Has("PermissionError") || Has("Could not open"))
                 return new Problem("Another program is using the board, or it was unplugged. Close anything that shows its serial output (PlatformIO, Arduino, PuTTY), plug the board back in, and try again.");
             if (Has("Failed to connect"))
-                return new Problem("The board didn't answer. Hold its BOOT button (on the back), click Install, and let go once it starts installing.");
+                return new Problem("The board didn't answer. Hold its BOOT button (on the back), try again, and let go once it gets going.");
             if (Has("This chip is") || Has("not ESP32"))
                 return new Problem("That's not the detector: it has a different chip. Pick another port.");
             return new Garbled();

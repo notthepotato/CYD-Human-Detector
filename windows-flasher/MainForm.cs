@@ -27,6 +27,8 @@ namespace HeartbeatFlasher
         readonly TextBox full = Box("8.4", "The whole battery's voltage, fully charged"), empty = Box("6.6", "Its voltage when it should be charged again"),
             r1 = Box("22", "The resistor from battery + to IO35, in kiloohms"), r2 = Box("10", "The resistor from IO35 to GND, in kiloohms");
         readonly PlainButton install = new PlainButton { Text = "Install", Size = new Size(150, 42) };
+        readonly PlainButton wipe = new PlainButton { Text = "Erase the board", Size = new Size(150, 34), Margin = new Padding(3, 3, 3, 3) };
+        readonly Label wipeNote = Note();
         readonly Bar bar = new Bar { Dock = DockStyle.Fill, Height = 14, Visible = false, Margin = new Padding(3, 4, 3, 4) };
         readonly LinkLabel details = new LinkLabel { Text = "Show details", AutoSize = true };
         readonly LinkLabel other = new LinkLabel { AutoSize = true, Anchor = AnchorStyles.Top | AnchorStyles.Right, BackColor = Header, Font = new Font("Segoe UI", 10f), LinkColor = Color.FromArgb(150, 215, 225), ActiveLinkColor = Color.White };
@@ -35,6 +37,8 @@ namespace HeartbeatFlasher
 
         Theme theme;
         Firmware firmware;
+        Func<Tuple<List<Board>, string>> listBoards = () => { var list = Board.List(out string missing); return Tuple.Create(list, missing); };
+        readonly Queue<Action> later = new Queue<Action>();
         string missingDriver;
         bool busy, looking, emulated;
 
@@ -56,9 +60,18 @@ namespace HeartbeatFlasher
             var grid = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, Padding = new Padding(20, 4, 20, 12) };
             grid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
             install.Margin = new Padding(3, 14, 3, 8);
+            // Next to each other: the button, and what it's for
+            var last = new TableLayoutPanel { ColumnCount = 2, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, Dock = DockStyle.Fill, Margin = new Padding(0) };
+            last.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+            last.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+            wipeNote.Text = "A last resort: wipes everything on the board, also the firmware. Then click Install to set it up again.";
+            wipeNote.MaximumSize = new Size(390, 0);
+            last.Controls.Add(wipe, 0, 0);
+            last.Controls.Add(wipeNote, 1, 0);
             var rows = new Control[] { Heading("1.  Plug the sensor into this PC with a USB cable"), boards, boardNote, driver,
                 Heading("2.  Firmware"), firmwareNote, retry, erase,
-                Heading("3.  Battery"), batteries, custom, batteryNote, install, bar, status, details, log };
+                Heading("3.  Battery"), batteries, custom, batteryNote, install, bar, status,
+                Heading("4.  If something breaks"), last, details, log };
             foreach (var c in rows)
             {
                 grid.RowStyles.Add(c == log ? new RowStyle(SizeType.Percent, 100) : new RowStyle(SizeType.AutoSize));
@@ -84,13 +97,15 @@ namespace HeartbeatFlasher
             boards.SelectedIndexChanged += (s, e) => UpdateControls();
             retry.LinkClicked += (s, e) => GetFirmware();
             driver.LinkClicked += (s, e) => { if (missingDriver != null) Process.Start(Board.DriverPage(missingDriver)); };
-            details.LinkClicked += (s, e) => { log.Visible = !log.Visible; details.Text = log.Visible ? "Hide details" : "Show details"; };
+            details.LinkClicked += (s, e) => ShowDetails(!log.Visible);
+            wipe.Click += (s, e) => Wipe();
+            foreach (var list in new[] { boards, batteries }) list.DropDownClosed += (s, e) => BeginInvoke(new Action(CatchUp));
             watch.Tick += (s, e) => FindBoards();
             FormClosing += (s, e) =>
             {
                 if (!busy) return;
                 e.Cancel = true;
-                MessageBox.Show(this, "It's still installing. Wait for it to finish: it takes about a minute.", Text);
+                MessageBox.Show(this, "It's still working on the board. Wait for it to finish: it takes about a minute.", Text);
             };
             if (!preview) Load += (s, e) => { GetFirmware(); FindBoards(); watch.Start(); };
             Use(look);
@@ -124,19 +139,33 @@ namespace HeartbeatFlasher
 
         void InBackground<T>(Func<T> work, Action<T> done, Action<Exception> failed)
         {
-            Task.Run(work).ContinueWith(t =>
+            Task.Run(work).ContinueWith(t => WhenListsAreClosed(() =>
             {
                 if (IsDisposed) return;
                 if (t.IsFaulted) failed(t.Exception.GetBaseException()); else done(t.Result);
                 UpdateControls();
-            }, TaskScheduler.FromCurrentSynchronizationContext());
+            }), TaskScheduler.FromCurrentSynchronizationContext());
+        }
+
+        // Changing the window while a list is open can close it, or empty it, under the mouse. So whatever
+        // finishes meanwhile waits until they've chosen.
+        bool ListOpen => boards.DroppedDown || batteries.DroppedDown;
+
+        void WhenListsAreClosed(Action change)
+        {
+            if (ListOpen || later.Count > 0) later.Enqueue(change); else change();
+        }
+
+        void CatchUp()
+        {
+            while (later.Count > 0 && !ListOpen) later.Dequeue()();
         }
 
         void FindBoards()
         {
-            if (busy || looking) return;
+            if (busy || looking || ListOpen) return;
             looking = true;
-            InBackground(() => { var list = Board.List(out string missing); return Tuple.Create(list, missing); },
+            InBackground(listBoards,
                 found => { looking = false; if (!busy) ShowBoards(found.Item1, found.Item2); },
                 e => { looking = false; AddLog("Looking for boards: " + e.Message); watch.Stop(); boardNote.Text = "Windows couldn't list its USB devices. Close this and open it again."; });
         }
@@ -202,6 +231,10 @@ namespace HeartbeatFlasher
             install.Enabled = !busy && firmware != null && board != null && battery.Problem == null;
             install.BackColor = install.Enabled ? theme.Button : theme.ButtonOff;
             install.ForeColor = install.Enabled ? Color.White : theme.ButtonOffText;
+            wipe.Enabled = !busy && board != null;
+            wipe.BackColor = theme.ButtonOff;
+            wipe.ForeColor = wipe.Enabled ? theme.Bad : theme.ButtonOffText;
+            Tint(wipeNote);
             Tint(boardNote);
             Tint(firmwareNote);
             Tint(status);
@@ -214,18 +247,31 @@ namespace HeartbeatFlasher
             var battery = Chosen();
             if (!keep && MessageBox.Show(this, "This erases the settings, zones, Wi-Fi password and calibration on the sensor. Go on?", Text,
                 MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) != DialogResult.Yes) return;
+            var f = firmware;
+            Work(flasher => flasher.Install(f, board.Port, keep, battery), () => Finished(f));
+        }
+
+        void Wipe()
+        {
+            var board = (Board)boards.SelectedItem;
+            if (MessageBox.Show(this, "This erases EVERYTHING on the board at " + board.Port + ": the firmware, settings, zones, Wi-Fi password and calibration. It can't be undone, and the board does nothing until you install the firmware again.\n\nErase it?", Text,
+                MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) != DialogResult.Yes) return;
+            Work(flasher => flasher.Erase(board.Port), Wiped);
+        }
+
+        void Work(Action<Flasher> job, Action done)
+        {
             busy = true;
             Say(status, "");
             bar.Visible = true;
             UpdateControls();
-            var f = firmware;
             var flasher = new Flasher
             {
                 Emulated = emulated,
                 Log = line => BeginInvoke(new Action(() => AddLog(line))),
                 Progress = (what, percent) => BeginInvoke(new Action(() => { if (busy) ShowProgress(what, percent); })),
             };
-            InBackground(() => { flasher.Install(f, board.Port, keep, battery); return true; }, ok => Finished(f), e =>
+            InBackground(() => { job(flasher); return true; }, ok => done(), e =>
             {
                 busy = bar.Visible = false;
                 AddLog(e.ToString());
@@ -243,6 +289,22 @@ namespace HeartbeatFlasher
         {
             busy = bar.Visible = false;
             Say(status, "Done. Version " + f.Version + " is on the sensor, and it's starting now.", Tone.Good);
+        }
+
+        void Wiped()
+        {
+            busy = bar.Visible = false;
+            Say(status, "The board is empty now. Click Install to put the firmware back on.", Tone.Good);
+        }
+
+        /// <summary>The window grows for the details, as far as the screen allows.</summary>
+        void ShowDetails(bool show)
+        {
+            log.Visible = show;
+            details.Text = show ? "Hide details" : "Show details";
+            if (WindowState != FormWindowState.Normal) return;
+            int most = Screen.FromControl(this).WorkingArea.Bottom - Top, extra = LogicalToDeviceUnits(170);
+            Height = show ? Math.Max(Height, Math.Min(Height + extra, most)) : Height - extra;     // MinimumSize stops it
         }
 
         void AddLog(string line) => log.AppendText(line + Environment.NewLine);
@@ -263,11 +325,13 @@ namespace HeartbeatFlasher
                 ["6-no-answer"] = w =>
                 {
                     w.ShowFirmware(f); w.ShowBoards(board, null); 
-                    w.Say(w.status, "The board didn't answer. Hold its BOOT button (on the back), click Install, and let go once it starts installing.", Tone.Bad);
+                    w.Say(w.status, "The board didn't answer. Hold its BOOT button (on the back), try again, and let go once it gets going.", Tone.Bad);
                 },
                 ["7-one-cell"] = w => { w.ShowFirmware(f); w.ShowBoards(board, null); w.batteries.SelectedItem = Battery.Cell; },
                 ["8-custom"] = w => { w.ShowFirmware(f); w.ShowBoards(board, null); w.batteries.SelectedIndex = 4; },
                 ["9-custom-unsafe"] = w => { w.ShowFirmware(f); w.ShowBoards(board, null); w.batteries.SelectedIndex = 4; w.full.Text = "25.2"; w.Say(w.status, ""); },
+                ["10-erased"] = w => { w.ShowFirmware(f); w.ShowBoards(board, null); w.Wiped(); },
+                ["11-details"] = w => { w.ShowFirmware(f); w.ShowBoards(board, null); w.Finished(f); w.ShowDetails(true); w.AddLog("esptool finished with code 0"); },
             };
             foreach (var look in new[] { Theme.Light, Theme.Dark })
             foreach (var state in states)
@@ -288,6 +352,55 @@ namespace HeartbeatFlasher
             using (var b = new Bitmap(Width, Height)) { DrawToBitmap(b, new Rectangle(Point.Empty, Size)); b.Save(file, ImageFormat.Png); }
         }
 
+        /// <summary>
+        /// For the tests: opens each list while boards come and go and the firmware arrives, and checks that
+        /// the list stays open and as it was, and that the news is shown once it's closed. 0 if so.
+        /// </summary>
+        public static int TestLists(string file)
+        {
+            int wrong = 0, call = 0;
+            Action<bool, string> need = (ok, what) => { if (!ok) wrong++; File.AppendAllText(file, (ok ? "ok      " : "FAILED  ") + what + "\r\n"); };
+            Func<int, List<Board>> some = n => Enumerable.Range(3, n).Select(i => new Board { Port = "COM" + i, Name = "COM" + i + "  -  USB chip", Likely = i == 3 }).ToList();
+            using (var w = new MainForm(true, Theme.Light))
+            using (var step = new Timer { Interval = 2500 })
+            {
+                w.listBoards = () => Tuple.Create(some(1 + System.Threading.Interlocked.Increment(ref call) % 3), (string)null);
+                int at = 0, before = 0;
+                string note = null;
+                w.Load += (s, e) => { w.FindBoards(); w.watch.Interval = 200; w.watch.Start(); step.Start(); };
+                step.Tick += (s, e) =>
+                {
+                    var list = at < 3 ? w.boards : w.batteries;
+                    string name = at < 3 ? "the list of boards" : "the list of batteries";
+                    switch (at++ % 3)
+                    {
+                        case 0:
+                            list.DroppedDown = true;
+                            need(list.DroppedDown, name + " opens");
+                            before = w.boards.Items.Count;
+                            note = "Firmware that arrived while " + name + " was open";
+                            string text = note;
+                            // What was already on its way when they opened it
+                            w.InBackground(() => { System.Threading.Thread.Sleep(500); return some(before % 3 + 1); }, found => { w.ShowBoards(found, null); w.firmwareNote.Text = text; }, x => need(false, x.Message));
+                            break;
+                        case 1:
+                            need(list.DroppedDown, name + " stays open");
+                            need(w.boards.Items.Count == before && w.firmwareNote.Text != note, "nothing changes meanwhile");
+                            list.DroppedDown = false;
+                            before = call;
+                            break;
+                        case 2:
+                            need(w.firmwareNote.Text == note, "it's shown after closing " + name);
+                            need(call > before, "and it looks for boards again");
+                            if (at == 6) { step.Stop(); w.Close(); }
+                            break;
+                    }
+                };
+                Application.Run(w);
+            }
+            return wrong == 0 && File.ReadAllLines(file).Length == 10 ? 0 : 1;
+        }
+
         /// <summary>For the tests: clicks Install in the real window, with an emulated ESP32 on the port. 0 if it worked.</summary>
         public static int TestInstall(string port, string folder)
         {
@@ -306,8 +419,7 @@ namespace HeartbeatFlasher
                     }
                     if (w.status.Text == "" && !w.retry.Visible) { if (w.install.Enabled) w.install.PerformClick(); return; }
                     watch.Stop();
-                    w.details.Text = "Hide details";
-                    w.log.Visible = true;
+                    w.ShowDetails(true);
                     w.SavePicture(Path.Combine(folder, "real-finished.png"));
                     File.WriteAllText(Path.Combine(folder, "real-log.txt"), w.status.Text + "\r\n\r\n" + w.log.Text);
                     w.Close();
