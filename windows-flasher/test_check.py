@@ -115,7 +115,7 @@ cases = {
     "silent": (lambda n: talker(n, b""), 1, ["Nothing came back"]),
     "other": (lambda n: talker(n, b"Swiss army firmware ready\r\n"), 1, ["something else on it"]),
     "bootloader": (lambda n: talker(n, b"rst:0x1 (POWERON_RESET),boot:0x3 (DOWNLOAD_BOOT)\r\nwaiting for download\r\n"), 1, ["in bootloader mode"]),
-    "crashing": (lambda n: talker(n, b"Human Detector 9.9.9\r\nGuru Meditation Error: Core 1 panic'ed\r\nRebooting...\r\n"), 1, ["starts, but crashes"]),
+    "crashing": (lambda n: talker(n, b"rst:0xc (SW_CPU_RESET),boot:0x13 (SPI_FAST_FLASH_BOOT)\r\nHuman Detector 9.9.9\r\nGuru Meditation Error: Core 1 panic'ed\r\nRebooting...\r\n"), 1, ["starts, but crashes"]),
 }
 results = {}
 

@@ -46,6 +46,7 @@ namespace HeartbeatFlasher
 
         Health Ask(string newest)
         {
+            Listen(Emulated ? 5 : 1.5);
             var status = Status(4);
             if (status == null && !Emulated)
             {
@@ -53,8 +54,9 @@ namespace HeartbeatFlasher
                 serial.RtsEnable = true;
                 Thread.Sleep(100);
                 serial.RtsEnable = false;
+                Listen(1);
+                status = Status(4);
             }
-            if (status == null) status = Status(18);
             if (status == null) return new Health { Text = Silence(heard.ToString()) };
             // The radar gets some time after a start
             for (int i = 0; i < 6 && status.Groups["radar"].Value != "OK"; i++) { Thread.Sleep(1000); status = Status(4) ?? status; }
@@ -69,6 +71,9 @@ namespace HeartbeatFlasher
 
         static long Number(Match m, string name) => long.Parse(m.Groups[name].Value);
 
+        // An empty board, bootloader mode
+        static readonly Regex Hopeless = new Regex(@"(invalid header[^\n]*\s+){3}|waiting for download");
+
         static readonly Regex Answer = new Regex(@"Version (?<version>\d+\.\d+\.\d+), running (?<seconds>\d+) s[^\n]*\n" +
             @"Radar (?<radar>OK|not connected), [\d.]+ reports/s, (?<all>\d+) so far, (?<bad>\d+) bad[^\n]*SD card (?<card>\w+)\.");
 
@@ -76,9 +81,37 @@ namespace HeartbeatFlasher
         public static Health Example(bool radar, string version) => Describe(Answer.Match("Version " + version + ", running 9 s\nRadar " +
             (radar ? "OK" : "not connected") + ", 0.0 reports/s, 90 so far, 0 bad, SD card none."), 10, 0, version);
 
-        /// <summary>Asks until there's a whole answer, for so many seconds. Null if there's none.</summary>
+        /// <summary>Hears what the board says by itself, for so many seconds.</summary>
+        void Listen(double seconds)
+        {
+            var until = DateTime.UtcNow.AddSeconds(seconds);
+            while (DateTime.UtcNow < until && !Starting) { Thread.Sleep(50); heard.Append(Read()); }
+        }
+
+        /// <summary>It's been switched on or restarted, and the firmware isn't up yet.</summary>
+        bool Starting
+        {
+            get
+            {
+                string s = heard.ToString();
+                return s.LastIndexOf("rst:0x", StringComparison.Ordinal) > s.LastIndexOf("Ready.", StringComparison.Ordinal);
+            }
+        }
+
+        /// <summary>
+        /// Asks until there's a whole answer, for so many seconds. Null if there's none. A board that's starting
+        /// gets 15 seconds to finish that first: text sent to it before it's up crashes ESP32 programs in the
+        /// emulator on Windows, any program, so this doesn't take the chance on a real one.
+        /// </summary>
         Match Status(double seconds)
         {
+            var patience = DateTime.UtcNow.AddSeconds(15);
+            while (Starting && DateTime.UtcNow < patience)
+            {
+                Thread.Sleep(50);
+                heard.Append(Read());
+                if (Hopeless.IsMatch(heard.ToString())) return null;
+            }
             heard.Append(Read());       // late answers to an earlier question
             int from = heard.Length;
             var until = DateTime.UtcNow.AddSeconds(seconds);
