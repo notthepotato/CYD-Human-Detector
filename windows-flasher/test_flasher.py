@@ -148,7 +148,20 @@ log = os.path.join(out, "nothing.log")
 code = subprocess.run([exe, "--port", "COM77", "--log", log, "--folder", os.path.join(out, "downloads-erase")], timeout=300).returncode
 text = open(log, encoding="utf-8").read()
 print(text)
-need(code == 1 and "Another program is using the board, or it was unplugged" in text, "no such port: says so")
+need(code == 1 and "The board disconnected from USB" in text and "Trying again" not in text, "no such port: says so, and doesn't try it again")
+
+# What esptool says when things go wrong, and what the window makes of it
+for name, said, wanted in (
+        ("dropped off USB", "Connecting...\nERROR: A serial exception error occurred: Cannot configure port, something went wrong. "
+         "Original message: OSError(22, 'A device which does not exist was specified.', None, 433)", "disconnected from USB"),
+        ("unplugged halfway", "ClearCommError failed (PermissionError(13, 'The device does not recognize the command.', None, 22))", "disconnected from USB"),
+        ("in use", "Could not open COM7, the port is busy or doesn't exist.\n(could not open port 'COM7': PermissionError(13, 'Access is denied.', None, 5))", "Another program"),
+        ("silent", "Failed to connect to ESP32: No serial data received.", "BOOT button"),
+        ("another chip", "This chip is ESP32-S3, not ESP32. Wrong chip argument?", "different chip")):
+    with open(os.path.join(out, "said.txt"), "w") as f:
+        f.write(said)
+    subprocess.run([exe, "--test-explain", os.path.join(out, "said.txt"), os.path.join(out, "means.txt")], timeout=60)
+    need(wanted in open(os.path.join(out, "means.txt"), encoding="utf-8").read(), "explains a board that's " + name)
 
 log = os.path.join(out, "ports.log")
 subprocess.run([exe, "--log", log], timeout=60)

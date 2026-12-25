@@ -121,11 +121,15 @@ namespace HeartbeatFlasher
             }
         }
 
-        static Problem Explain(string said)
+        public static Problem Explain(string said)
         {
             bool Has(string s) => said.IndexOf(s, StringComparison.OrdinalIgnoreCase) >= 0;
+            // Windows' error numbers, since its messages come in every language: 2 no such port, 22 and 31 it stopped
+            // answering, 433 it's gone. Seen with a board whose chip does USB itself: it drops off when it's reset.
+            if (Has("FileNotFoundError") || Regex.IsMatch(said, @"Error\((13|22), .*, (22|31|433)\)"))
+                return new Problem("The board disconnected from USB. Unplug it, plug it back in and try again, with another cable if you have one. If it keeps happening, this may not be the sensor: some other boards drop off USB when they're reset.");
             if (Has("port is busy") || Has("Access is denied") || Has("PermissionError") || Has("Could not open"))
-                return new Problem("Another program is using the board, or it was unplugged. Close anything that shows its serial output (PlatformIO, Arduino, PuTTY), plug the board back in, and try again.");
+                return new Problem("Another program is using the board. Close anything that shows its serial output (PlatformIO, Arduino, PuTTY) and try again.");
             if (Has("Failed to connect"))
                 return new Problem("The board didn't answer. Hold its BOOT button (on the back), try again, and let go once it gets going.");
             if (Has("This chip is") || Has("not ESP32"))

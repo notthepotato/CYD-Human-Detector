@@ -42,7 +42,7 @@ namespace HeartbeatFlasher
         string missingDriver;
         bool busy, looking, emulated;
 
-        static Label Note() => new Label { AutoSize = true, Tag = Tone.Soft, MaximumSize = new Size(560, 0), Margin = new Padding(3, 3, 3, 6) };
+        static Label Note() => new Label { AutoSize = true, Tag = Tone.Soft, Margin = new Padding(3, 3, 3, 6) };
         static TextBox Box(string text, string what) => new TextBox { Text = text, AccessibleName = what, Width = 52, BorderStyle = BorderStyle.FixedSingle, MaxLength = 6, Margin = new Padding(3, 3, 12, 3) };
         static Label Heading(string text) => new Label { Text = text, AutoSize = true, Font = new Font("Segoe UI Semibold", 11f), Margin = new Padding(3, 12, 3, 3) };
 
@@ -65,7 +65,6 @@ namespace HeartbeatFlasher
             last.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
             last.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
             wipeNote.Text = "A last resort: wipes everything on the board, also the firmware. Then click Install to set it up again.";
-            wipeNote.MaximumSize = new Size(390, 0);
             last.Controls.Add(wipe, 0, 0);
             last.Controls.Add(wipeNote, 1, 0);
             var rows = new Control[] { Heading("1.  Plug the sensor into this PC with a USB cable"), boards, boardNote, driver,
@@ -86,6 +85,13 @@ namespace HeartbeatFlasher
             batteries.Items.AddRange(new object[] { Battery.Leave, Battery.None, Battery.Pack, Battery.Cell, Battery.Custom("", "", "", "") });
             batteries.SelectedIndex = 0;
             batteries.SelectedIndexChanged += (s, e) => UpdateControls();
+            // The notes are as wide as the window
+            grid.SizeChanged += (s, e) =>
+            {
+                int wide = Math.Max(200, grid.ClientSize.Width - grid.Padding.Horizontal - 10);
+                foreach (var note in new[] { boardNote, firmwareNote, batteryNote, status }) note.MaximumSize = new Size(wide, 0);
+                wipeNote.MaximumSize = new Size(Math.Max(200, wide - wipe.Width - 20), 0);
+            };
             Controls.Add(grid);
             Controls.Add(top);
             top.Controls.Add(other);
@@ -332,6 +338,12 @@ namespace HeartbeatFlasher
                 ["9-custom-unsafe"] = w => { w.ShowFirmware(f); w.ShowBoards(board, null); w.batteries.SelectedIndex = 4; w.full.Text = "25.2"; w.Say(w.status, ""); },
                 ["10-erased"] = w => { w.ShowFirmware(f); w.ShowBoards(board, null); w.Wiped(); },
                 ["11-details"] = w => { w.ShowFirmware(f); w.ShowBoards(board, null); w.Finished(f); w.ShowDetails(true); w.AddLog("esptool finished with code 0"); },
+                ["12-wide"] = w =>
+                {
+                    w.ClientSize = new Size(1300, 700); w.ShowFirmware(f); w.ShowBoards(board, null);
+                    w.Say(w.status, Flasher.Explain("FileNotFoundError").Message, Tone.Bad);
+                },
+                ["13-disconnected"] = w => { w.ShowFirmware(f); w.ShowBoards(new List<Board>(), null); w.Say(w.status, Flasher.Explain("FileNotFoundError").Message, Tone.Bad); },
             };
             foreach (var look in new[] { Theme.Light, Theme.Dark })
             foreach (var state in states)

@@ -15,6 +15,7 @@ namespace HeartbeatFlasher
             if (args.Length == 0) { Application.Run(new MainForm()); return 0; }
             if (args[0] == "--pictures" && args.Length == 2) { MainForm.SavePictures(args[1]); return 0; }
             if (args[0] == "--test-window" && args.Length == 4) { Downloads.Folder = args[3]; return MainForm.TestInstall(args[1], args[2]); }
+            if (args[0] == "--test-explain" && args.Length == 3) { File.WriteAllText(args[2], Flasher.Explain(File.ReadAllText(args[1])).Message); return 0; }
             if (args[0] == "--test-lists" && args.Length == 2) return MainForm.TestLists(args[1]);
             return Automatic(new Queue<string>(args));
         }
