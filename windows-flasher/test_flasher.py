@@ -94,21 +94,28 @@ for name, (code, text, firmware, image) in results.items():
     need(now[:len(firmware)] == firmware, name + ": the rest is exactly the firmware")
 
     log = os.path.join(out, name + "-boot.txt")
-    for attempt in range(4):
+    # Now and then the emulator doesn't start on GitHub's Windows, or stops with a "Cache error" while both
+    # cores are idle. A bare Arduino sketch does the same there: 5 of 30 starts, against 6 of 30 for this
+    # firmware (2026-12-25). Only those are tried again, from the same flash. A real fault fails every time.
+    flashed = open(image, "rb").read()
+    for attempt in range(5):
+        with open(image, "wb") as f:
+            f.write(flashed)
+        if os.path.exists(log):
+            os.remove(log)
         started = board(image, "file:" + os.path.basename(log), False)
         said = ""
         for _ in range(60):
             time.sleep(1)
             said = open(log, errors="replace").read() if os.path.exists(log) else ""
-            if "Ready." in said:
+            if "Ready." in said or "ELF file SHA256" in said:
                 break
         started.kill()
         started.wait(10)
-        if "Ready." in said or (said.strip() and ("Human Detector" in said or "Cache error" not in said)):
+        crashed = "Cache error" in said
+        if "Ready." in said or (said.strip() and not crashed):
             break
-        # Now and then, on a busy computer, the emulator doesn't start, or crashes in the ESP32's own start-up
-        # code: an empty Arduino sketch does the same in it. Only that is tried again.
-        print("%s: the emulator itself %s: once more" % (name, "crashed" if said.strip() else "didn't start"), flush=True)
+        print("%s: the emulator %s: once more" % (name, "stopped with a cache error" if crashed else "didn't start"), flush=True)
     if "Ready." not in said:
         print("----- %s printed\n%s\n-----" % (name, said[-3000:]))
     version = firmware[0x10130:0x10140].split(b"\0")[0].decode()
