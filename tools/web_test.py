@@ -88,6 +88,17 @@ def main():
             page.click("nav button[data-s=settings]")
             time.sleep(0.3)
             shot(page, "settings")
+            # Things about the SD card are only there with a card in
+            assert page.locator("input[data-k=debug_log]").count() == 1
+            answer = page.request.get(BASE + "/api/status").json()
+            answer["sd"]["card"] = False
+            page.route("**/api/status", lambda r: r.fulfill(json=answer))
+            page.evaluate("refreshStatus()")
+            assert page.locator("input[data-k=log], input[data-k=debug_log]").count() == 0
+            assert page.evaluate("[...document.querySelectorAll('.card-in')].every(e => e.style.display == 'none')")
+            page.unroute("**/api/status")
+            page.evaluate("refreshStatus()")
+            assert page.locator("input[data-k=log], input[data-k=debug_log]").count() == 2
             page.select_option("select[data-k=sensitivity]", "strict")
             page.wait_for_selector("#toast.on", timeout=3000)
             wait_setting("sensitivity", lambda v: v == "strict")

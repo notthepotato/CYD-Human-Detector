@@ -3,6 +3,7 @@
 #include <Arduino.h>
 
 #include "pins.h"
+#include "event_log.h"
 
 namespace radar {
 namespace {
@@ -63,7 +64,7 @@ void tickSetup(uint32_t nowMs) {
     default:
       gSetupStep = 0;
       gSetupResult = gSetupAcked ? SetupResult::Done : SetupResult::NoAnswer;
-      Serial.println(gSetupAcked ? "Radar: set to track 3 people" : "Radar: no answer to the LD2450 commands");
+      event_log::event("%s", gSetupAcked ? "Radar: set to track 3 people" : "Radar: no answer to the LD2450 commands");
       break;
   }
 }
@@ -72,14 +73,14 @@ void watchLink(uint32_t nowMs) {
   bool c = connected(nowMs);
   if (c != gWasConnected) {
     if (c) {
-      Serial.printf("Radar found (%.1f s after %s)\n", (nowMs - gLinkChangeMs) / 1000.0,
+      event_log::event("Radar found (%.1f s after %s)", (nowMs - gLinkChangeMs) / 1000.0,
                     gDrops ? "it was lost" : "power-on");
     } else {
       gDrops++;
       // It may have lost power and forgotten to track 3 people, so tell it again when it's back.
       // Only after a steady minute: if the command itself made a radar restart, this can't loop.
       if (nowMs - gLinkChangeMs >= kSteadyLinkMs) gMultiTargetDone = false;
-      Serial.printf("Radar LOST (%lu times now): no reports for %.1f s. Reports so far %lu, bad frames %lu\n",
+      event_log::event("Radar LOST (%lu times now): no reports for %.1f s. Reports so far %lu, bad frames %lu",
                     (unsigned long)gDrops, (nowMs - gLastFrameMs) / 1000.0, (unsigned long)gFrames,
                     (unsigned long)badFrames());
       gLastFrameMs = 0;  // or after 25 days without a radar the clock's wrap would make it look connected

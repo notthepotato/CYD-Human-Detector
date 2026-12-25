@@ -134,10 +134,12 @@ const char* UpdateSink::error() { return ""; }
 
 static std::string gLog;
 namespace storage {
-bool logSize(uint32_t& size) { size = gLog.size(); return true; }
-int readLog(uint32_t off, uint8_t* buf, size_t len) {
-  size_t n = off < gLog.size() ? std::min(len, gLog.size() - off) : 0;
-  memcpy(buf, gLog.data() + off, n);
+static const std::string kDebug = "==== debug\n1.000 Wi-Fi: hotspot\n";
+bool logSize(uint32_t& size, bool debug) { size = (debug ? kDebug : gLog).size(); return true; }
+int readLog(uint32_t off, uint8_t* buf, size_t len, bool debug) {
+  const std::string& log = debug ? kDebug : gLog;
+  size_t n = off < log.size() ? std::min(len, log.size() - off) : 0;
+  memcpy(buf, log.data() + off, n);
   return (int)n;
 }
 }  // namespace storage

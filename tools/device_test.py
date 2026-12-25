@@ -205,6 +205,8 @@ def main():
     # --- the log
     status, data, _ = sim.get("/api/log.csv")
     check(status == 200 and data.count(b"\n") == 4001, "the whole log downloads")
+    status, data, _ = sim.get("/api/debug.txt")
+    check(status == 200 and data.startswith(b"==== debug") and data.endswith(b"hotspot\n"), "so does the debug log")
 
     # --- wrong and broken uploads
     fw = firmware()
@@ -218,7 +220,7 @@ def main():
     # --- web password
     sim.post("/api/settings", {"web_password": "hunter22"})
     auth = {"Authorization": "Basic " + base64.b64encode(b"admin:hunter22").decode()}
-    check(wait(lambda: sim.get("/api/status")[0] == 401, 2) and sim.get("/")[0] == 401 and sim.get("/api/log.csv")[0] == 401 and
+    check(wait(lambda: sim.get("/api/status")[0] == 401, 2) and sim.get("/")[0] == 401 and sim.get("/api/log.csv")[0] == 401 and sim.get("/api/debug.txt")[0] == 401 and
           sim.get("/events")[0] == 401, "with a web password, everything asks for it")
     check(sim.get("/api/status", **auth)[0] == 200 and sim.upload(fw)[0] == 401, "... and it's accepted, and uploads need it")
     sim.request("POST", "/api/settings", "web_password=", {"Content-Type": "application/x-www-form-urlencoded", "X-Detector": "1", **auth})

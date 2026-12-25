@@ -85,6 +85,7 @@ struct Settings {
   uint8_t ledBrightness = 100;  // 0..100 %
   bool ledInvert = false;       // LED lit when its pins are HIGH (some boards)
   bool logToSd = true;
+  bool debugLog = false;        // everything that happens, to detector/debug.txt
   bool quietHours = false;      // no beeps and no LED between these times (needs the clock: home Wi-Fi)
   uint16_t quietFrom = 22 * 60, quietTo = 7 * 60;  // minutes after midnight
 

@@ -171,6 +171,36 @@ static void testUpdates() {
   CHECK(!strcmp(storage::findUpdate().info.version, "9.1.0"));
 }
 
+static void testNoticesItsGone() {
+  card = FakeCard();
+  storage::begin();
+  CHECK(storage::status() == storage::Status::Ready);
+  uint32_t now = 1000000;
+  storage::poll(now);
+  CHECK(storage::status() == storage::Status::Ready);
+  card.pullOut();
+  storage::poll(now += 5000);  // not looked at yet
+  CHECK(storage::status() == storage::Status::Ready);
+  storage::poll(now += 6000);
+  CHECK(storage::status() == storage::Status::NoCard);
+  CHECK(!storage::appendDebug("x\n", 2));
+}
+
+static void testDebugLog() {
+  card = FakeCard();
+  storage::begin();
+  uint32_t size = 0;
+  CHECK(!storage::logSize(size, true));
+  CHECK(storage::appendDebug("one\n", 4) && storage::appendDebug("two\n", 4));
+  CHECK(card.files["/detector/debug.txt"] == "one\ntwo\n");
+  CHECK(storage::logSize(size, true) && size == 8);
+  uint8_t buf[8];
+  CHECK(storage::readLog(4, buf, 8, true) == 4 && !memcmp(buf, "two\n", 4));
+  card.files["/detector/debug.txt"] = std::string(5 * 1024 * 1024, 'x');
+  CHECK(storage::appendDebug("new\n", 4));
+  CHECK(card.files["/detector/debug.txt"] == "new\n" && card.files["/detector/debug-old.txt"].size() == 5 * 1024 * 1024);
+}
+
 int main() {
   testNeverHadACard();
   testPulledOutAndPutBack();
@@ -178,6 +208,8 @@ int main() {
   testPowerCuts();
   testConfig();
   testUpdates();
+  testNoticesItsGone();
+  testDebugLog();
   if (failures) {
     printf("%d of %d storage checks failed\n", failures, checks);
     return 1;

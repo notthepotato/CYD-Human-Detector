@@ -109,6 +109,7 @@ struct FakeSD {
     card.started = card.inserted;
     return card.started;
   }
+  bool readRAW(uint8_t*, uint32_t) { return card.works(); }
   void end() { card.started = false; }
   int cardType() { return card.works() ? CARD_SDHC : CARD_NONE; }
   bool exists(const char* p) { return card.works() && (card.files.count(p) || card.folders.count(p)); }

@@ -81,7 +81,7 @@ Version 2 uses a new flash layout (room for wireless updates), so the first inst
 ### After that: over Wi-Fi or the SD card
 
 - **Web app:** **Update** tab → choose [`cyd-human-detector-update.bin`](https://github.com/notthepotato/cyd-human-detector/raw/master/prebuilt/cyd-human-detector-update.bin) → **Install**. The file is checked before anything is written (right chip, really Human Detector firmware, which version), and the progress shows on the detector's screen.
-- **SD card:** put the `.bin` in the card's top folder (or `detector/`) and start the board. It asks whether to install it; or go to **Settings › Updates › Check the SD card**. After installing, the file is renamed `….bin.installed` so it isn't offered again.
+- **SD card:** put the `.bin` in the card's top folder (or `detector/`) and start the board. It asks whether to install it; or go to **Settings › Updates › Look for an SD card** (or **Check the SD card**). After installing, the file is renamed `….bin.installed` so it isn't offered again.
 
 Either file works for either route: the full image is recognized and only its app part is installed.
 
@@ -220,10 +220,11 @@ It's off by default, and only sends: nothing can be controlled through it. The c
 
 ## SD card
 
-Optional (FAT32). The board uses a `detector` folder:
+Optional (FAT32). The detector assumes there's no card until it finds one when it starts, and everything about the card stays hidden until then. Put one in later? **Settings › Updates › Look for an SD card**. The board uses a `detector` folder:
 
 - **`config.txt`:** every setting, each explained. It always matches the detector: changes made on the screen or in the web app are written back to it. To change something on a computer: edit it, put the card back, restart the board; on start-up it notices the file changed and loads it. A line with a mistake is reported on the start-up screen (with its line number and what's wrong) and the file is left as you wrote it. Passwords are never written to it, but you can add `wifi_password = …`, `hotspot_password = …` `web_password = …` or `mqtt_password = …` lines to set them; they're removed once saved. [`sd-card/detector/config.txt`](sd-card/detector/config.txt) is a copy with the defaults.
 - **`log.csv`:** a row per arrival and departure: `time` (when the clock is set), `uptime_s`, `event`, `people`, `distance_cm`, `closest_cm`, `duration_s` and the alert `zone`. Opens in Excel. At 4 MB it becomes `log-old.csv`. If the card is taken out while it's running and put back, logging picks up again by itself within a minute or so. (A log from version 1.x, with different columns, is renamed `log-old.csv` the first time.)
+- **`debug.txt`** (off by default): for finding problems. Turn it on with **Settings › System › Debug log to SD card** or in the web app, make the problem happen, then download it from the web app's **Log** tab or take the card out. It has every event (Wi-Fi, radar lost and found, restarts), what the radar saw each second, memory, and the settings without passwords. It does include your Wi-Fi's name. At 4 MB it becomes `debug-old.txt`.
 - **Firmware updates:** a `.bin` in the top folder or `detector/` (see [Installing](#after-that-over-wi-fi-or-the-sd-card)).
 
 ## Battery gauge

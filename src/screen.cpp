@@ -9,6 +9,7 @@
 #include "changed_areas.h"
 #include "pins.h"
 #include "radar_view.h"
+#include "event_log.h"
 
 namespace screen {
 namespace {
@@ -54,7 +55,7 @@ bool begin(uint8_t rotation, bool invertColors, uint8_t brightnessPercent) {
   tft.invertDisplay(invertColors);
   gCanvasOk = gCanvas.begin();
   if (!gCanvasOk) {
-    Serial.println("Not enough memory for the screen image");
+    event_log::event("Not enough memory for the screen image");
     showMemoryError();
   }
   setBrightness(brightnessPercent);

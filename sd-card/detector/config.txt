@@ -81,6 +81,9 @@ led_invert = off
 # Save arrivals and departures to detector/log.csv on this card (on / off).
 log = on
 
+# For finding problems: save everything that happens, once a second, to detector/debug.txt.
+debug_log = off
+
 # No beeps and no LED between quiet_from and quiet_to (on / off). Needs home Wi-Fi,
 # for the time.
 quiet_hours = off

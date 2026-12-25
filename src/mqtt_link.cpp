@@ -8,6 +8,7 @@
 
 #include "firmware_image.h"
 #include "net.h"
+#include "event_log.h"
 
 namespace mqtt_link {
 namespace {
@@ -130,7 +131,7 @@ const char* connect(const Config& c) {
 }
 
 void setStatus(const char* s) {
-  if (strcmp(gStatus, s)) Serial.printf("MQTT: %s\n", s);
+  if (strcmp(gStatus, s)) event_log::event("MQTT: %s", s);
   gStatus = s;
 }
 

@@ -55,7 +55,7 @@ enum RowId : uint8_t {
   R_Installed, R_Built, R_SdInstall, R_SdCheck, R_SdProblem, R_WebUpdateHelp,
   // system
   R_SetupHelp, R_SetupDone, R_Setup,
-  R_RadarStatus, R_RadarErrors, R_Uptime, R_Memory, R_ShowRaw, R_Export, R_Restart, R_Ld2450, R_FactoryReset,
+  R_RadarStatus, R_RadarErrors, R_Uptime, R_Memory, R_ShowRaw, R_DebugLog, R_Export, R_Restart, R_Ld2450, R_FactoryReset,
 };
 
 const char* const kSensitivityNames[] = {"Instant", "Fast", "Normal", "Strict", "Strictest"};
@@ -425,7 +425,7 @@ int Ui::buildRows(const Status& st, Row* rows) const {
         add(Kind::Number, R_QuietTo, "Quiet until", v);
         add(Kind::Text, R_QuietNote, "No beeps or LED then. Needs home Wi-Fi, to know the time.");
       }
-      toggle(R_Log, "Log to SD card", s.logToSd);
+      if (st.sdCard) toggle(R_Log, "Log to SD card", s.logToSd);
       break;
 
     case Page::Display:
@@ -539,10 +539,11 @@ int Ui::buildRows(const Status& st, Row* rows) const {
         snprintf(v, sizeof(v), "v%s", st.sdUpdateVersion);
         add(Kind::Button, R_SdInstall, "Install from SD card", v);
       } else {
-        add(Kind::Button, R_SdCheck, "Check the SD card", st.sdCard ? "" : "No card");
+        add(Kind::Button, R_SdCheck, st.sdCard ? "Check the SD card" : "Look for an SD card");
         if (st.sdUpdateProblem[0]) add(Kind::Info, R_SdProblem, "update.bin", st.sdUpdateProblem);
       }
-      add(Kind::Text, R_WebUpdateHelp, "Put update.bin on the SD card, or upload it in the web app (Wi-Fi > web app > Update).");
+      add(Kind::Text, R_WebUpdateHelp, st.sdCard ? "Put update.bin on the SD card, or upload it in the web app (Wi-Fi > web app > Update)."
+                                                : "Upload update.bin in the web app (Wi-Fi > web app > Update). An SD card works too: put it in, then tap Look for an SD card.");
       break;
 
     case Page::System:
@@ -554,7 +555,10 @@ int Ui::buildRows(const Status& st, Row* rows) const {
       add(Kind::Info, R_Memory, "Memory", v);
       add(Kind::Link, R_Setup, "Quick setup");
       toggle(R_ShowRaw, "Show raw radar reports", s.showRaw);
-      add(Kind::Button, R_Export, "Save settings to SD card");
+      if (st.sdCard) {
+        toggle(R_DebugLog, "Debug log to SD card", s.debugLog);
+        add(Kind::Button, R_Export, "Save settings to SD card");
+      }
       add(Kind::Button, R_Restart, "Restart");
       add(Kind::Button, R_Ld2450, "Set LD2450 to 3 people");
       add(Kind::Danger, R_FactoryReset, "Reset all settings");
@@ -671,6 +675,7 @@ void Ui::activate(const Row& row, int delta, uint32_t nowMs) {
     case R_LedColor: s.ledColor = (uint8_t)cycle(s.ledColor, delta, kLedColors); break;
     case R_LedBrightness: s.ledBrightness = (uint8_t)clampInt(s.ledBrightness / 10 * 10 + 10 * delta, 0, 100); break;
     case R_LedInvert: s.ledInvert = !s.ledInvert; break;
+    case R_DebugLog: s.debugLog = !s.debugLog; break;
     case R_Log: s.logToSd = !s.logToSd; break;
 
     // display
@@ -727,7 +732,7 @@ void Ui::activate(const Row& row, int delta, uint32_t nowMs) {
 
     // activity
     case R_ClearHistory:
-      confirm("Clear the visit list?", "The log on the SD card is kept.", nullptr, "Clear", Action::ClearHistory, true);
+      confirm("Clear the visit list?", "A log on an SD card is kept.", nullptr, "Clear", Action::ClearHistory, true);
       return;
 
     // updates

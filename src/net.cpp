@@ -18,6 +18,7 @@
 #include "ota.h"
 #include "storage.h"
 #include "web_page.h"
+#include "event_log.h"
 
 namespace net {
 namespace {
@@ -216,7 +217,7 @@ void setState(State s) {
   if (s == gState) return;
   gState = s;
   gStateMs = millis();
-  Serial.printf("Wi-Fi: %s\n", stateName(s));
+  event_log::event("Wi-Fi: %s", stateName(s));
 }
 
 void startMdns() {
@@ -234,7 +235,7 @@ void startAp() {
   gDnsOn = gDns.start(53, "*", kApIp);
   gApOn = true;
   startMdns();
-  Serial.printf("Hotspot \"%s\" on: http://%s\n", gApName, kApIp.toString().c_str());
+  event_log::event("Hotspot \"%s\" on: http://%s", gApName, kApIp.toString().c_str());
 }
 
 void stopAp() {
@@ -244,7 +245,7 @@ void stopAp() {
   WiFi.softAPdisconnect(true);
   gApOn = false;
   if (gActive.mode == WifiMode::Home) WiFi.mode(WIFI_STA);
-  Serial.println("Hotspot off");
+  event_log::event("Hotspot off");
 }
 
 void startServerOnce();
@@ -281,7 +282,7 @@ void homeJoined() {
   gLostMs = 0;
   WiFi.setAutoReconnect(true);
   setState(State::Connected);
-  Serial.printf("Joined \"%s\": http://%s or http://%s.local\n", gActive.ssid, WiFi.localIP().toString().c_str(),
+  event_log::event("Joined \"%s\": http://%s or http://%s.local", gActive.ssid, WiFi.localIP().toString().c_str(),
                 gActive.hostname);
   startMdns();
   if (!gTimeStarted) {
@@ -366,7 +367,7 @@ void tickWifi(uint32_t now) {
       if (linked) {
         homeJoined();
       } else if (now - gStateMs > kConnectTimeoutMs) {
-        Serial.printf("Can't join \"%s\": hotspot \"%s\" on instead\n", gActive.ssid, gApName);
+        event_log::event("Can't join \"%s\": hotspot \"%s\" on instead", gActive.ssid, gApName);
         fallBack();
       }
       break;
@@ -661,19 +662,19 @@ void handleConfigTxt() {
   gServer.send(200, "text/plain", text);
 }
 
-void handleLog() {
+void sendCardFile(bool debug) {
   if (!authorized()) return;
   uint32_t size = 0;
-  if (!storage::logSize(size)) {
-    gServer.send(404, "text/plain", "No log on the SD card yet");
+  if (!storage::logSize(size, debug)) {
+    gServer.send(404, "text/plain", debug ? "No debug log on the SD card yet" : "No log on the SD card yet");
     return;
   }
-  gServer.sendHeader("Content-Disposition", "attachment; filename=log.csv");
+  gServer.sendHeader("Content-Disposition", debug ? "attachment; filename=debug.txt" : "attachment; filename=log.csv");
   gServer.setContentLength(size);
-  gServer.send(200, "text/csv", "");
+  gServer.send(200, debug ? "text/plain" : "text/csv", "");
   static uint8_t buf[4096];
   for (uint32_t off = 0; off < size;) {
-    int n = storage::readLog(off, buf, size - off < sizeof(buf) ? size - off : sizeof(buf));
+    int n = storage::readLog(off, buf, size - off < sizeof(buf) ? size - off : sizeof(buf), debug);
     if (n <= 0 || !gServer.client().connected()) {
       gServer.client().stop();  // card pulled out or browser gone: don't leave it waiting for the rest
       break;
@@ -682,6 +683,9 @@ void handleLog() {
     off += n;
   }
 }
+
+void handleLog() { sendCardFile(false); }
+void handleDebugLog() { sendCardFile(true); }
 
 void handleScan() {
   if (!authorized()) return;
@@ -805,7 +809,7 @@ void handleUpload() {
       delete gStream;
       gStream = new FirmwareStream(gSink);
       gUpdatePercent = 0;
-      Serial.printf("Firmware upload: %s\n", up.filename.c_str());
+      event_log::event("Firmware upload: %s", up.filename.c_str());
       break;
     }
     case UPLOAD_FILE_WRITE:
@@ -821,7 +825,7 @@ void handleUpload() {
       gUploadOk = gStream->finish();
       snprintf(gUploadMessage, sizeof(gUploadMessage), "%s", gUploadOk ? gStream->info().version : gStream->message());
       gUpdating = false;
-      Serial.printf("Firmware upload: %s\n", gUploadOk ? "installed" : gStream->message());
+      event_log::event("Firmware upload: %s", gUploadOk ? "installed" : gStream->message());
       break;
     case UPLOAD_FILE_ABORTED:
       if (gStream) gStream->abort();
@@ -949,6 +953,7 @@ void startServerOnce() {
   gServer.on("/api/settings", HTTP_POST, handleSettingsPost);
   gServer.on("/api/config.txt", HTTP_GET, handleConfigTxt);
   gServer.on("/api/log.csv", HTTP_GET, handleLog);
+  gServer.on("/api/debug.txt", HTTP_GET, handleDebugLog);
   gServer.on("/api/scan", HTTP_GET, handleScan);
   gServer.on("/api/wifi", HTTP_GET, handleWifiGet);
   gServer.on("/api/wifi", HTTP_POST, handleWifiPost);

@@ -124,16 +124,17 @@ a{color:var(--accent)}
       <p id="fileInfo"></p>
       <div class="progress" id="upProg" style="display:none"><i></i></div>
       <div class="btns"><button class="b p" id="upGo" disabled>Install</button></div>
-      <p class="muted">Or put the .bin on the SD card: the detector offers to install it when it starts (or under Settings › Updates).</p>
+      <p class="muted card-in">Or put the .bin on the SD card: the detector offers to install it when it starts (or under Settings › Updates).</p>
     </div>
   </section>
 
   <section id="log">
     <div class="card"><h2>Recent visits</h2><div id="visits" class="muted">None yet</div>
-      <div class="btns"><a class="b" id="dlLog" href="/api/log.csv" download><button class="b">Download log.csv</button></a><button class="b d" data-act="clear_history" data-confirm="Clear this list? The log on the SD card is kept.">Clear list</button></div>
+      <div class="btns"><a class="b card-in" id="dlLog" href="/api/log.csv" download><button class="b">Download log.csv</button></a><button class="b d" data-act="clear_history" data-confirm="Clear this list? A log on an SD card is kept.">Clear list</button></div>
     </div>
     <div class="card"><h2>Device</h2><table id="sys"></table>
       <div class="btns"><a href="/api/config.txt" download><button class="b">Download settings</button></a>
+        <a class="card-in" id="dlDebug" href="/api/debug.txt" download><button class="b">Download debug log</button></a>
         <button class="b" data-act="restart" data-confirm="Restart the detector now?">Restart</button>
         <button class="b d" data-act="factory_reset" data-confirm="Reset ALL settings? Zones, Wi-Fi and everything else go back to new, and the detector restarts.">Reset all settings</button></div>
     </div>
@@ -294,7 +295,8 @@ const FORM=[
   ["quiet_hours","Quiet hours","bool","No beeps and no LED between these times. Needs home Wi-Fi, to know the time"],
   ["quiet_from","Quiet from","time"],
   ["quiet_to","Quiet until","time"],
-  ["log","Log to SD card","bool","Arrivals and departures, in detector/log.csv"]]],
+  ["log","Log to SD card","bool","Arrivals and departures, in detector/log.csv"],
+  ["debug_log","Debug log to SD card","bool","For finding problems: everything that happens, in detector/debug.txt"]]],
  ["Display",[
   ["units","Units","sel",["ft","m"]],
   ["brightness","Brightness","num",5,100,"",5,"%"],
@@ -341,7 +343,9 @@ function control(f){
   return row(`<input type="range" data-k="${k}" min="${f[3]}" max="${f[4]}" step="${step}" value="${parseFloat(v)}" data-unit="${unit}"><span class="v" data-for="${k}">${parseFloat(v)}${unit}</span>`)}
 // Later changes are put in place, one row at a time: rebuilding it all would drop a slider that's being
 // dragged and close a list that's open.
-function shown(f){const t=S.battery_type;return f[0]=="battery_cells"?t=="lipo":f[0]=="battery_full"||f[0]=="battery_empty"?t=="custom":true}
+// There's no SD card until the detector says it found one.
+function hasCard(){return !!(status&&status.sd&&status.sd.card)}
+function shown(f){const t=S.battery_type;return f[0]=="log"||f[0]=="debug_log"?hasCard():f[0]=="battery_cells"?t=="lipo":f[0]=="battery_full"||f[0]=="battery_empty"?t=="custom":true}
 function buildForm(force){
   const f=$("#form"),n=document.createElement("div");
   n.innerHTML=FORM.map(([g,items])=>`<div class="card"><h2>${g}</h2>${items.filter(shown).map(control).join("")}${g=="Alerts & LED"?`<div class="btns"><button class="b" data-act="test_beep">Test beep</button></div>`:""}${g.startsWith("Home")?`<p class="muted" id="mqttState"></p>`:""}${g=="Battery"?`<p class="err" id="battState"></p>`:""}</div>`).join("");
@@ -494,7 +498,9 @@ async function waitForRestart(version){
 
 // ---------------------------------------------------------------- status, log
 async function refreshStatus(){
-  const s=await api("/api/status").catch(()=>null);if(!s||!s.version)return;status=s;
+  const s=await api("/api/status").catch(()=>null);if(!s||!s.version)return;
+  const had=hasCard();status=s;if(S&&had!=hasCard())buildForm();
+  $$(".card-in").forEach(e=>e.style.display=hasCard()?"":"none");
   $("#sub").textContent=`v${s.version}`+(s.wifi.state=="connected"?` · ${s.wifi.host}.local`:s.wifi.hotspot?" · hotspot":"")+(s.battery.on&&s.battery.valid?` · ${s.battery.percent}%`:"");
   showMqtt();$("#uVer").textContent=s.version;$("#uBuilt").textContent="built "+s.built;
   const h=s.history;$("#visits").innerHTML=h.length?`<table><tr><th>When</th><th>Stayed</th><th>Closest</th><th>People</th></tr>${h.map(v=>`<tr><td>${esc(v.time?v.time.slice(5):ago(v.ago))}</td><td>${v.ongoing?"here now":fmtDur(v.duration)}</td><td>${fmtDist(v.closest,1)}</td><td>${v.people}</td></tr>`).join("")}</table>`:"None yet";

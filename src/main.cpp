@@ -37,6 +37,7 @@
 #include "touch.h"
 #include "tracker.h"
 #include "ui.h"
+#include "event_log.h"
 
 namespace {
 
@@ -97,7 +98,7 @@ void saveSettings() {
   gSavePending = false;
   formatSettings(gSettings, kFormatSecrets, gText, sizeof(gText));
   if (gPrefs.putString("cfg", gText) != strlen(gText)) {
-    Serial.println("Settings NOT saved: writing to flash failed");
+    event_log::event("Settings NOT saved: writing to flash failed");
     gUi.toast("Couldn't save the settings", millis());
   }
   if (storage::status() == storage::Status::Ready) {
@@ -119,7 +120,7 @@ void migrateOldPrefs() {
     gSettings.ledColor = (uint8_t)(led - 1);
   }
   for (const char* key : {"invert", "trails", "bright", "led", "moving", "bgok", "bgmov", "bgstill"}) gPrefs.remove(key);
-  Serial.println("Settings from the previous version moved over");
+  event_log::event("Settings from the previous version moved over");
 }
 
 void markChanged() {
@@ -166,7 +167,7 @@ void showMessage(const char* title, const char* line1, const char* line2 = nullp
   if (gSavePending) saveSettings();
   ota::confirmRunning();  // restarted on purpose: not a sign that a new firmware doesn't work
   showMessage(why, "Restarting...");
-  Serial.printf("%s: restarting\n", why);
+  event_log::event("%s: restarting", why);
   delay(800);
   ESP.restart();
   for (;;) {
@@ -208,7 +209,7 @@ void installFromSd() {
     restartNow("Update installed");
   }
   if (!fs.failed()) fs.abort();
-  Serial.printf("SD update failed: %s\n", read ? fs.message() : "couldn't read the file");
+  event_log::event("SD update failed: %s", read ? fs.message() : "couldn't read the file");
   showMessage("Update didn't install", read ? fs.message() : "Couldn't read the file", "Nothing was changed", -1, true);
   delay(4000);
   gForceFull = true;
@@ -325,6 +326,9 @@ void handleRadar(uint32_t now) {
   char row[128];
   formatLogRow(row, sizeof(row), when, nowS, event, gHere, gNearestCm, gPresence.closestCm(), duration, zone);
   Serial.print(row);
+  row[strcspn(row, "\n")] = '\0';
+  event_log::detail("Visit: %s", row);
+  strcat(row, "\n");
   if (gSettings.logToSd) storage::appendLog(row);
 }
 
@@ -398,7 +402,7 @@ void handleUiActions(uint32_t now) {
         gCalStored = true;
         gPrefs.putBytes("tcal", &gCal, sizeof(gCal));
         touch::setCalibration(gCal, gSettings.rotation);
-        Serial.printf("Touch calibrated: x = %.4f rx %+.4f ry %+.1f, y = %.4f rx %+.4f ry %+.1f\n", gCal.a, gCal.b,
+        event_log::event("Touch calibrated: x = %.4f rx %+.4f ry %+.1f, y = %.4f rx %+.4f ry %+.1f", gCal.a, gCal.b,
                       gCal.c, gCal.d, gCal.e, gCal.f);
         break;
       case ui::Action::CalibrationCancelled:
@@ -505,7 +509,7 @@ void handleNetMessages(uint32_t now) {
         if (applySetting(m.key, m.value, gSettings, why, sizeof(why)) == ConfigLine::Applied) {
           markChanged();
         } else {
-          Serial.printf("Web app: %s = %s ignored: %s\n", m.key, m.value, why);
+          event_log::event("Web app: %s = %s ignored: %s", m.key, settingIsSecret(m.key) ? "***" : m.value, why);
         }
         break;
       }
@@ -557,7 +561,7 @@ void warnAboutBattery(uint32_t now) {
     gUi.notice("UNPLUG THE BATTERY", "Too many volts on IO35", now);
     if (!gSettings.quietAt(net::minuteOfDay())) outputs::beep(gSettings, 5);
     gLastActivityMs = now;
-    Serial.println("Battery: too many volts on IO35. Unplug it and check the divider.");
+    event_log::event("Battery: too many volts on IO35. Unplug it and check the divider.");
     return;
   }
   const auto event = warning.update(outputs::batteryValid(), outputs::batteryPercent(), now);
@@ -566,7 +570,55 @@ void warnAboutBattery(uint32_t now) {
   gUi.notice(empty ? "BATTERY EMPTY" : "BATTERY LOW", empty ? "Unplug it now to save it" : "Charge it soon", now);
   if (!gSettings.quietAt(net::minuteOfDay())) outputs::beep(gSettings, empty ? 3 : 1);
   gLastActivityMs = now;  // not on a dimmed screen
-  Serial.printf("Battery %s: %.2f V\n", empty ? "empty" : "low", outputs::batteryVolts());
+  event_log::event("Battery %s: %.2f V", empty ? "empty" : "low", outputs::batteryVolts());
+}
+
+// The debug log: what happens, what the radar sees every second, and how the board is doing every ten.
+void updateDebugLog(uint32_t now) {
+  static uint32_t secondMs = 0, statusMs = 0, writtenMs = 0;
+  const bool on = gSettings.debugLog && storage::status() == storage::Status::Ready;
+  if (on != event_log::keeping()) {
+    if (!event_log::keep(on) || !on) return;
+    char when[24];
+    net::timeText(when, sizeof(when));
+    int n = snprintf(gText, sizeof(gText), "\n==== %s  Human Detector %s (built %s), running for %lu s. Last start: %s\n", when,
+                     FW_VERSION, kFirmwareTag.built, (unsigned long)uptimeS(), freeze_guard::startReason());
+    n += formatSettings(gSettings, 0, gText + n, sizeof(gText) - n);  // no passwords
+    storage::appendDebug(gText, strlen(gText));
+    statusMs = now - 10000;
+    return;
+  }
+  if (!on) return;
+  if (now - secondMs >= 1000) {
+    secondMs = now;
+    RawReport raw[PersonTracker::kMaxRaw];
+    const int count = gTracker.raw(raw, PersonTracker::kMaxRaw);
+    if (count || gPeopleCount) {
+      char line[190] = "";
+      size_t n = 0;
+      for (int i = 0; i < count && n < 120; i++) {
+        n += snprintf(line + n, sizeof(line) - n, " %d,%d@%d%s", raw[i].d.xMm, raw[i].d.yMm, raw[i].d.speedCmS, raw[i].fate == RawFate::Used ? "" : "-");
+      }
+      n += snprintf(line + n, sizeof(line) - n, "  people");
+      for (int i = 0; i < gPeopleCount && n < 170; i++) {
+        n += snprintf(line + n, sizeof(line) - n, " %d,%d", (int)gPeople[i].xMm, (int)gPeople[i].yMm);
+      }
+      event_log::detail("radar%s", line);
+    }
+  }
+  if (now - statusMs >= 10000) {
+    statusMs = now;
+    char when[24];
+    net::timeText(when, sizeof(when));
+    event_log::detail("status %s radar %s %.1f/s bad %lu lost %lu, memory %lu lowest %lu, slowest turn %lu ms, battery %.2f V", when,
+                      radar::connected(now) ? "OK" : "none", radar::reportsPerSecond(), (unsigned long)radar::badFrames(),
+                      (unsigned long)radar::dropCount(), (unsigned long)ESP.getFreeHeap(), (unsigned long)ESP.getMinFreeHeap(),
+                      (unsigned long)gSlowestLoopMs, outputs::batteryVolts());
+  }
+  if (event_log::waiting() && (now - writtenMs >= 5000 || event_log::waiting() > 2500)) {
+    writtenMs = now;
+    if (size_t n = event_log::take(gText, sizeof(gText))) storage::appendDebug(gText, n);
+  }
 }
 
 void updateBacklight(uint32_t now) {
@@ -798,9 +850,9 @@ const esp_partition_t* readSetup() {
   int line = 0;
   char why[80] = "";
   if (int errors = applyConfigText(text, gSettings, &line, why, sizeof(why))) {
-    Serial.printf("From the flasher: %d line(s) ignored; line %d: %s\n", errors, line, why);
+    event_log::event("From the flasher: %d line(s) ignored; line %d: %s", errors, line, why);
   }
-  Serial.println("Settings from the flasher loaded");
+  event_log::event("Settings from the flasher loaded");
   return p;
 }
 
@@ -844,7 +896,7 @@ void setup() {
         configErrors = applyConfigText(gText, gSettings, &line, why, sizeof(why));
         configLoaded = true;
         if (configErrors) {
-          Serial.printf("config.txt: %d line(s) ignored; line %d: %s\n", configErrors, line, why);
+          event_log::event("config.txt: %d line(s) ignored; line %d: %s", configErrors, line, why);
           gPrefs.putUInt("cfghash", hash);  // keep their file as it is so they can fix it
           formatSettings(gSettings, kFormatSecrets, gText, sizeof(gText));
           gPrefs.putString("cfg", gText);
@@ -886,9 +938,7 @@ void setup() {
   } else if (sd == storage::Status::Ready) {
     lines[n++] = {gSettings.logToSd ? "SD card: logging to detector/log.csv" : "SD card: logging is off",
                   gSettings.logToSd ? view::Tone::Good : view::Tone::Dim};
-  } else {
-    lines[n++] = {"No SD card (optional)", view::Tone::Dim};
-  }
+  }  // no card is the usual case: nothing to say
   char configLine[64] = "";
   if (configErrors) {
     snprintf(configLine, sizeof(configLine), "config.txt line %d: %s", line, why);
@@ -935,7 +985,7 @@ void setup() {
   net::begin(gSettings);
   mqtt_link::configure(gSettings);
   gUi.begin(&gSettings, &gFieldCal);
-  Serial.printf("Ready. Alert %u cm, clear after %u s, Wi-Fi %s\n", gSettings.alertCm, gSettings.clearSeconds,
+  event_log::event("Ready. Alert %u cm, clear after %u s, Wi-Fi %s", gSettings.alertCm, gSettings.clearSeconds,
                 gSettings.wifiMode == WifiMode::Off ? "off" : (gSettings.wifiMode == WifiMode::Home ? "home" : "hotspot"));
 
   delay(configErrors || updateLine[0] ? 3500 : 1800);
@@ -974,6 +1024,8 @@ void loop() {
   warnAboutBattery(now);
   updateLed(now);
   updateBacklight(now);
+  storage::poll(now);
+  updateDebugLog(now);
   publish(now);
   if (!gConfirmed && now - gBootMs > 15000) {
     ota::confirmRunning();

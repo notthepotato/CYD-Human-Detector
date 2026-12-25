@@ -1,4 +1,5 @@
 #include "ota.h"
+#include "event_log.h"
 
 #include <Arduino.h>
 #include <Update.h>
@@ -29,7 +30,7 @@ void confirmRunning() {
   esp_ota_img_states_t state;
   if (running && esp_ota_get_state_partition(running, &state) == ESP_OK && state == ESP_OTA_IMG_PENDING_VERIFY) {
     esp_ota_mark_app_valid_cancel_rollback();
-    Serial.println("New firmware confirmed: it's running fine");
+    event_log::event("New firmware confirmed: it's running fine");
   }
 }
 

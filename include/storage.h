@@ -14,6 +14,8 @@ enum class Status { NoCard, Ready, Error };
 Status begin();    // at start-up
 Status remount();  // after a card might have been put in or swapped
 Status status();
+// Call every loop: now and then it checks that the card is still there, so it's never just assumed.
+void poll(uint32_t nowMs);
 
 // config.txt. readConfig: false if there's none, or it's too big to be one: that sets tooBig, and
 // it's renamed config-too-big.txt so writing a new one doesn't lose it.
@@ -23,9 +25,11 @@ bool writeConfig(const char* text);
 // Adds a row (logHeader() format) to log.csv. An old-format log is renamed log-old.csv first. If
 // the card was pulled out and put back, or stumbled, it's started again and the row still gets in.
 bool appendLog(const char* row);
-// For the web app's download.
-bool logSize(uint32_t& size);
-int readLog(uint32_t offset, uint8_t* buf, size_t len);  // bytes read, -1 on error
+// Adds text to debug.txt. A big one is renamed debug-old.txt first.
+bool appendDebug(const char* text, size_t len);
+// For the web app's downloads: log.csv, or debug.txt.
+bool logSize(uint32_t& size, bool debug = false);
+int readLog(uint32_t offset, uint8_t* buf, size_t len, bool debug = false);  // bytes read, -1 on error
 
 // An update .bin in the card's top folder or in detector/ (not one already installed).
 struct UpdateFile {

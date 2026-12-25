@@ -156,6 +156,7 @@ static void testNavigation() {
 
 static void testQuietHours() {
   Rig r;
+  r.st.sdCard = true;
   r.ui.openPage(ui::Ui::Page::Alerts);
   r.draw();
   r.drag(100, 200, 60);
@@ -174,14 +175,30 @@ static void testQuietHours() {
   CHECK(r.s.quietFrom == 0);
 }
 
+// Rows about the SD card only show once there is one.
+static void testSdCard() {
+  Rig r;
+  r.ui.openPage(ui::Ui::Page::System);
+  r.press(150, Rig::row(6));
+  CHECK(!r.s.debugLog);  // that was Restart: it asks first
+  r.press(90, 160);      // Cancel
+  r.st.sdCard = true;
+  r.drag(100, 200, 120);  // up 80 px
+  r.actions();
+  r.press(150, Rig::row(6) - 80);
+  CHECK(r.s.debugLog && r.got(ui::Action::SettingsChanged));
+  r.press(150, Rig::row(7) - 80);
+  CHECK(r.got(ui::Action::ExportSettings));
+}
+
 static void testDialogs() {
   Rig r;
   r.ui.openPage(ui::Ui::Page::System);
-  r.press(150, Rig::row(7));  // Restart
+  r.press(150, Rig::row(6));  // Restart
   CHECK(!r.ui.onRadar() && r.actions().empty());
   r.press(90, 160);  // Cancel
   CHECK(r.actions().empty());
-  r.press(150, Rig::row(7));
+  r.press(150, Rig::row(6));
   r.press(220, 160);  // Restart
   CHECK(r.got(ui::Action::Restart));
 
@@ -454,6 +471,7 @@ int main() {
   testDistanceCheck();
   testNavigation();
   testQuietHours();
+  testSdCard();
   testDialogs();
   testPersonPopup();
   testZoneEditor();

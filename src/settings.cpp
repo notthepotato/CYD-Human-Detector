@@ -231,6 +231,7 @@ const KeyInfo kKeys[] = {
     {"led_brightness", "# 0-100 (%).\n", false},
     {"led_invert", "# LED lit when it should be off? Some boards are wired the other way round: on.\n", false},
     {"log", "\n# Save arrivals and departures to detector/log.csv on this card (on / off).\n", false},
+    {"debug_log", "\n# For finding problems: save everything that happens, once a second, to detector/debug.txt.\n", false},
     {"quiet_hours", "\n# No beeps and no LED between quiet_from and quiet_to (on / off). Needs home Wi-Fi,\n"
                     "# for the time.\n", false},
     {"quiet_from", nullptr, false},
@@ -664,6 +665,9 @@ ConfigLine applySetting(const char* key, const char* value, Settings& s, char* w
   } else if (equalsNoCase(key, "led_invert")) {
     if (!parseOnOff(value, on)) return fail(why, whyLen, "led_invert: on or off");
     s.ledInvert = on;
+  } else if (equalsNoCase(key, "debug_log")) {
+    if (!parseOnOff(value, on)) return fail(why, whyLen, "debug_log: on or off");
+    s.debugLog = on;
   } else if (equalsNoCase(key, "log")) {
     if (!parseOnOff(value, on)) return fail(why, whyLen, "log: on or off");
     s.logToSd = on;
@@ -873,6 +877,8 @@ bool formatSetting(const char* key, const Settings& s, char* out, size_t outLen)
     snprintf(out, outLen, "%u", s.ledBrightness);
   } else if (!strcmp(key, "led_invert")) {
     onOff(s.ledInvert);
+  } else if (!strcmp(key, "debug_log")) {
+    onOff(s.debugLog);
   } else if (!strcmp(key, "log")) {
     onOff(s.logToSd);
   } else if (!strcmp(key, "quiet_hours")) {

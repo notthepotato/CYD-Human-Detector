@@ -19,6 +19,8 @@ SemaphoreHandle_t gLock = nullptr;
 bool gLogChecked = false;  // log.csv's header checked this session
 bool gHadCard = false;     // a card worked at some point since the start
 uint32_t gLastRetryMs = 0;
+uint32_t gLastCheckMs = 0;
+constexpr uint32_t kCheckMs = 10000;  // a card that's in is checked this often
 constexpr uint32_t kRetryMs = 60000;  // a card that's gone is looked for this often, at most
 
 const char* kDir = "/detector";
@@ -27,6 +29,8 @@ const char* kConfigNewPath = "/detector/config.new";
 const char* kConfigTooBigPath = "/detector/config-too-big.txt";
 const char* kLogPath = "/detector/log.csv";
 const char* kOldLogPath = "/detector/log-old.csv";
+const char* kDebugPath = "/detector/debug.txt";
+const char* kOldDebugPath = "/detector/debug-old.txt";
 constexpr size_t kMaxLogBytes = 4 * 1024 * 1024;  // then log.csv becomes log-old.csv
 
 struct Guard {
@@ -219,21 +223,48 @@ bool appendLog(const char* row) {
   return false;
 }
 
-bool logSize(uint32_t& size) {
+bool appendDebug(const char* text, size_t len) {
+  Guard g;
+  if (gStatus != Status::Ready) return false;
+  File f = SD.open(kDebugPath, FILE_APPEND);
+  if (!f) return false;
+  if (f.size() > kMaxLogBytes) {
+    f.close();
+    SD.remove(kOldDebugPath);
+    SD.rename(kDebugPath, kOldDebugPath);
+    f = SD.open(kDebugPath, FILE_APPEND);
+    if (!f) return false;
+  }
+  size_t written = f.write((const uint8_t*)text, len);
+  f.close();
+  return written == len;
+}
+
+void poll(uint32_t nowMs) {
+  if (gStatus != Status::Ready || nowMs - gLastCheckMs < kCheckMs) return;
+  Guard g;
+  gLastCheckMs = nowMs;
+  static uint8_t sector[512];
+  if (SD.readRAW(sector, 0)) return;
+  // It may have been put back in already, or only stumbled.
+  if (remount() != Status::Ready) Serial.println("SD card: gone");
+}
+
+bool logSize(uint32_t& size, bool debug) {
   Guard g;
   size = 0;
   if (gStatus != Status::Ready) return false;
-  File f = SD.open(kLogPath, FILE_READ);
+  File f = SD.open(debug ? kDebugPath : kLogPath, FILE_READ);
   if (!f) return false;
   size = f.size();
   f.close();
   return true;
 }
 
-int readLog(uint32_t offset, uint8_t* buf, size_t len) {
+int readLog(uint32_t offset, uint8_t* buf, size_t len, bool debug) {
   Guard g;
   if (gStatus != Status::Ready) return -1;
-  File f = SD.open(kLogPath, FILE_READ);
+  File f = SD.open(debug ? kDebugPath : kLogPath, FILE_READ);
   if (!f) return -1;
   int n = f.seek(offset) ? f.read(buf, len) : -1;
   f.close();
