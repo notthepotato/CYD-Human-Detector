@@ -213,6 +213,17 @@ static void testDialogs() {
   r.press(296, Rig::row(0));
   CHECK(r.s.wifiMode == WifiMode::Home);
 
+  // A forgotten password of your own: the button there makes a new one.
+  r.s.wifiMode = WifiMode::Off;
+  strcpy(r.s.webPassword, "forgotten");
+  r.ui.openPage(ui::Ui::Page::Wifi);
+  r.actions();
+  r.press(160, Rig::row(3));
+  r.press(224, 164);
+  std::vector<ui::Action> did = r.actions();
+  CHECK(did.size() == 1 && did[0] == ui::Action::NewHotspotPassword);
+  r.s.webPassword[0] = '\0';
+
   // The QR page passes no taps through to the Wi-Fi rows under it.
   r.st.hotspotOn = true;
   r.ui.openPage(ui::Ui::Page::WifiQr);

@@ -435,8 +435,12 @@ void handleUiActions(uint32_t now) {
         break;
       case ui::Action::NewHotspotPassword:
         makeHotspotPassword(gSettings.hotspotPassword, randomWord);
+        if (gSettings.webPassword[0]) {  // the way back in when it's forgotten
+          gSettings.webPassword[0] = '\0';
+          gSettings.webLock = true;
+        }
         markChanged();
-        gUi.toast("New hotspot password set", now);
+        gUi.toast("New password set", now);
         break;
       case ui::Action::Restart:
         restartNow("Restart");
@@ -742,7 +746,7 @@ void fillStatus(ui::Status& st, uint32_t now) {
   if (w.state == net::State::Connected) {
     snprintf(r.wifiText, sizeof(r.wifiText), "%s", w.ip);
     snprintf(st.webAddress, sizeof(st.webAddress), "%s.local", w.hostname);
-    snprintf(st.ipAddress, sizeof(st.ipAddress), "%s", w.hotspotOn ? w.hotspotIp : w.ip);
+    snprintf(st.ipAddress, sizeof(st.ipAddress), "%s", w.ip);
   } else if (w.hotspotOn) {
     snprintf(st.webAddress, sizeof(st.webAddress), "%s", w.hotspotIp);
     snprintf(st.ipAddress, sizeof(st.ipAddress), "%s", w.hotspotIp);

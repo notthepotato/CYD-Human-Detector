@@ -437,9 +437,15 @@ bool calledByName() {
   if (!host.length() || host == "localhost" || ip.fromString(host)) return true;  // browsers always send it
   String own = gActive.hostname;
   own.toLowerCase();
-  if (host == own) return true;
-  for (const char* end : {".local", ".lan", ".home", ".internal", ".home.arpa", ".localdomain"}) {
-    if (host == own + end) return true;
+  if (!host.startsWith(own)) return false;
+  int at = own.length();
+  // Two with the same name on one network: the second becomes NAME-2 by itself.
+  if (host[at] == '-' && isdigit((unsigned char)host[at + 1])) {
+    for (at++; isdigit((unsigned char)host[at]);) at++;
+  }
+  const String end = host.substring(at);
+  for (const char* ok : {"", ".local", ".lan", ".home", ".internal", ".home.arpa", ".localdomain"}) {
+    if (end == ok) return true;
   }
   return false;
 }
@@ -453,25 +459,48 @@ const char* webPassword() {
   return gActive.hotspotPassword;
 }
 
-// Slows down guessing: after 5 wrong passwords, none are looked at for 30 seconds. Browsers that are
-// already logged in don't notice.
-int gWrong = 0;
-uint32_t gWrongMs = 0;
+// Slows down guessing: after 5 different wrong passwords from one address, none from there are looked at for
+// 30 seconds. Browsers that are already logged in don't notice. Counted for each address, and the same wrong
+// one only once: a script that keeps trying an old password mustn't keep the owner out.
+struct Guesser {
+  uint32_t ip = 0;
+  uint32_t lastTry = 0;  // hash of the last wrong password
+  int wrong = 0;
+  uint32_t ms = 0;
+};
+Guesser gGuessers[8];
 
-bool tooManyWrong() {
-  if (gWrong >= 5 && millis() - gWrongMs >= 30000) gWrong = 0;
-  return gWrong >= 5;
+Guesser& guesser() {
+  const uint32_t ip = gServer.client().remoteIP();
+  Guesser* oldest = &gGuessers[0];
+  for (Guesser& g : gGuessers) {
+    if (g.wrong && millis() - g.ms >= 30000) g = Guesser();
+    if (g.wrong && g.ip == ip) return g;
+    if (!g.wrong || (oldest->wrong && (int32_t)(oldest->ms - g.ms) > 0)) oldest = &g;
+  }
+  *oldest = Guesser();
+  oldest->ip = ip;
+  return *oldest;
+}
+
+bool tooManyWrong() { return guesser().wrong >= 5; }
+
+void countWrong(const String& typed) {
+  Guesser& g = guesser();
+  const uint32_t hash = textHash(typed.c_str(), typed.length());
+  if (g.wrong && g.lastTry == hash) return;
+  g.lastTry = hash;
+  g.ms = millis();
+  if (++g.wrong == 5) event_log::event("5 wrong web app passwords from %s: waiting 30 s", gServer.client().remoteIP().toString().c_str());
 }
 
 bool rightPassword(const String& typed) {
   if (tooManyWrong()) return false;
   if (typed == webPassword()) {
-    gWrong = 0;
+    guesser() = Guesser();
     return true;
   }
-  gWrong++;
-  gWrongMs = millis();
-  if (gWrong == 5) event_log::event("5 wrong web app passwords: waiting 30 s");
+  countWrong(typed);
   return false;
 }
 
@@ -497,7 +526,8 @@ bool loggedIn() {
   if (gServer.header("Cookie").indexOf("login=" + loginToken(password)) >= 0) return true;
   if (!gServer.header("Authorization").length() || tooManyWrong()) return false;  // for scripts: user name admin
   if (gServer.authenticate("admin", password)) return true;
-  return rightPassword(String());  // counts as a wrong one
+  countWrong(gServer.header("Authorization"));
+  return false;
 }
 
 const char kLoginPage[] =
@@ -513,7 +543,8 @@ const char kLoginPage[] =
 void sendLoginPage(int code, const char* problem) {
   char page[1500];
   snprintf(page, sizeof(page), kLoginPage, problem,
-           gActive.webPassword[0] ? "Type the web app password."
+           gActive.webPassword[0] ? "Type your web app password. Forgotten? On the detector, tap the gear, Wi-Fi, "
+                                    "<i>New password</i>, and use the one it shows."
                                   : "Type the password on the detector&#39;s screen, or scan the code there: tap the gear, "
                                     "Wi-Fi, <i>Open on your phone</i>.");
   gServer.sendHeader("Cache-Control", "no-store");
@@ -586,7 +617,12 @@ void handleRoot() {
     return;
   }
   if (calledByName() && webPassword()[0] && gServer.hasArg("key")) {
-    logIn(gServer.arg("key"));
+    if (loggedIn()) {  // an old code or bookmark: no need for it
+      gServer.sendHeader("Location", "/");
+      gServer.send(303, "text/plain", "");
+    } else {
+      logIn(gServer.arg("key"));
+    }
     return;
   }
   if (calledByName() && !loggedIn()) {

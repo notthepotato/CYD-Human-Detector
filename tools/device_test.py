@@ -52,8 +52,8 @@ class Sim:
                 time.sleep(0.1)
         raise SystemExit("the simulator didn't start")
 
-    def request(self, method, path, body=None, headers=None, timeout=12):
-        c = http.client.HTTPConnection("127.0.0.1", PORT, timeout=timeout)
+    def request(self, method, path, body=None, headers=None, timeout=12, source=None):
+        c = http.client.HTTPConnection("127.0.0.1", PORT, timeout=timeout, source_address=(source, 0) if source else None)
         c.request(method, path, body, {**self.always, **(headers or {})})
         r = c.getresponse()
         data = r.read()
@@ -209,8 +209,10 @@ def main():
     evil = {"Host": "humandetector.evil.example"}
     check(sim.get("/api/status", **evil)[0] == 403 and sim.get("/api/config.txt", **evil)[0] == 403 and sim.get("/", **evil)[0] in (302, 403),
           "another site's name for it is refused")
+    check(all(sim.get("/api/status", Host=h)[0] == 403 for h in ("humandetector-x.local", "humandetector-2.evil.example", "humandetector-.local", "humandetector2.local")),
+          "... also one that looks like its own")
     check(sim.post("/api/action", {"do": "restart"}, **evil)[0] == 403, "... also with the web app's header")
-    check(all(sim.get("/api/status", Host=h)[0] == 200 for h in ("192.168.1.77", "192.168.4.1:80", "HumanDetector.local", "humandetector", "humandetector.lan")),
+    check(all(sim.get("/api/status", Host=h)[0] == 200 for h in ("192.168.1.77", "192.168.4.1:80", "HumanDetector.local", "humandetector", "humandetector.lan", "humandetector-2.local")),
           "its own names and addresses work")
 
     # --- long bodies
@@ -304,8 +306,13 @@ def main():
     status, _, h = sim.request("GET", "/?key=" + pw)
     check(status == 303 and h["Location"] == "/" and h.get("Set-Cookie", "").split(";")[0] == cookie, "so does the code on the screen")
     check(sim.get("/api/status", Cookie="login=" + "0" * 40)[0] == 401 and sim.get("/api/status", Cookie="login=")[0] == 401, "a made-up login doesn't")
+    old = {"Authorization": "Basic " + base64.b64encode(b"admin:the-old-one").decode()}
+    check(all(sim.get("/api/status", **old)[0] == 401 for _ in range(12)) and sim.request("POST", "/api/login", "password=" + pw, form)[0] == 303,
+          "a script that keeps using an old password doesn't lock anyone out")
+    check(sim.request("GET", "/?key=an-old-code", headers={"Cookie": cookie})[0] == 303, "an old code doesn't matter when logged in")
     codes = [sim.request("POST", "/api/login", "password=guess%d" % i, form)[0] for i in range(7)]
     check(codes == [401] * 4 + [429] * 3, "guessing is stopped after 5 tries (%s)" % codes)
+    check(sim.request("POST", "/api/login", "password=" + pw, form, source="127.0.0.2")[0] == 303, "... only for whoever is guessing")
     basic = {"Authorization": "Basic " + base64.b64encode(b"admin:" + pw.encode()).decode()}
     check(sim.request("POST", "/api/login", "password=" + pw, form)[0] == 429 and sim.get("/api/status", **basic)[0] == 401 and
           sim.get("/api/status", Cookie=cookie)[0] == 200, "... while whoever is logged in goes on")

@@ -207,7 +207,7 @@ The web app: **Live** (the radar, people, nearest distance, visits; it says **NO
 
 On home Wi-Fi the detector sets its clock from the internet, so the log and the visit list show real times (joining home Wi-Fi from your phone sets the time zone too; to change it: the web app's Settings › Network).
 
-**Password:** on home Wi-Fi, a new detector asks for the password on its own screen (the hotspot's). Easiest: tap **Settings › Wi-Fi › Open on your phone** and scan the code, which opens the web app without typing. The browser then stays logged in. After 5 wrong tries it waits 30 seconds. In Settings › Network you can use a password of your own instead, or turn it off. (Scripts can log in with user name **admin**.) A detector that was set up before version 2.13 doesn't ask until you turn on **Ask for a password**.
+**Password:** on home Wi-Fi, a new detector asks for the password on its own screen (the hotspot's). Easiest: tap **Settings › Wi-Fi › Open on your phone** and scan the code, which opens the web app without typing. The browser then stays logged in. After 5 different wrong tries it waits 30 seconds. In Settings › Network you can use a password of your own instead, or turn it off. Forgotten yours? **Settings › Wi-Fi › New password** on the detector goes back to one it makes up. (Scripts can log in with user name **admin**.) A detector that was set up before version 2.13 doesn't ask until you turn on **Ask for a password**.
 
 The web app only opens by the detector's address or its own name (`http://<name>.local`, or with your router's `.lan`, `.home` and the like), so that other web sites can't reach it through your browser.
 

@@ -62,7 +62,7 @@ To use it over your home Wi-Fi instead, open the app's **Wi-Fi** tab, tap **Find
 | Colors look like a photo negative | Press **BOOT** briefly on the radar screen |
 | It says **Power dipped** | Use a better cable and a stronger supply |
 | The phone can't find it | Gear › Wi-Fi › **Open on your phone**, and scan the code. The phone must be on the same Wi-Fi. |
-| The app asks for a password | It's on the detector's screen: gear › Wi-Fi › **Open on your phone**. Your own one, if you set one. |
+| The app asks for a password | It's on the detector's screen: gear › Wi-Fi › **Open on your phone**. Your own one, if you set one. Forgotten? Gear › Wi-Fi › **New password**. |
 | Start over | Gear › System › **Reset all settings** |
 
 ## Updating

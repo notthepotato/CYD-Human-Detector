@@ -464,7 +464,7 @@ int Ui::buildRows(const Status& st, Row* rows) const {
       } else {
         add(Kind::Danger, R_ForgetWifi, "Forget home network");
       }
-      add(Kind::Button, R_NewHotspotPw, s.webLock ? "New password" : "New hotspot password");
+      add(Kind::Button, R_NewHotspotPw, s.webLock || s.webPassword[0] ? "New password" : "New hotspot password");
       break;
 
     case Page::Battery:
@@ -725,8 +725,13 @@ void Ui::activate(const Row& row, int delta, uint32_t nowMs) {
       return;
     }
     case R_NewHotspotPw:
-      confirm(s.webLock ? "New password?" : "New hotspot password?", "Phones that joined before will", "need the new one (scan the QR).", "Change",
-              Action::NewHotspotPassword, false);
+      if (s.webPassword[0]) {
+        confirm("New password?", "Your own web app password goes.", "Use the one on this screen instead.", "Change",
+                Action::NewHotspotPassword, false);
+      } else {
+        confirm(s.webLock ? "New password?" : "New hotspot password?", "Phones that joined before will",
+                "need the new one (scan the QR).", "Change", Action::NewHotspotPassword, false);
+      }
       return;
 
     // battery
