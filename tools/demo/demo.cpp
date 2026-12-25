@@ -264,7 +264,7 @@ void handleActions(Detector& d) {
         break;
       case ui::Action::NewHotspotPassword:
         makeHotspotPassword(d.settings.hotspotPassword, random32);
-        d.ui.toast("New hotspot password set", d.now);
+        d.ui.toast("New password set", d.now);
         break;
       case ui::Action::Restart: gRestart = true; break;
       case ui::Action::FactoryReset: gFactoryReset = true; break;
@@ -301,6 +301,9 @@ void fillStatus(const Detector& d, ui::Status& st) {
     snprintf(st.ipAddress, sizeof(st.ipAddress), "192.168.4.1");
   } else if (d.settings.wifiMode == WifiMode::Home) {
     r.wifi = view::Wifi::Connected;
+    st.onHomeWifi = true;
+    st.qr = kDemoWebQr;
+    st.qrSize = kDemoWebQrSize;
     snprintf(st.wifiLine, sizeof(st.wifiLine), "On %s", d.settings.wifiSsid);
     snprintf(r.wifiText, sizeof(r.wifiText), "192.168.1.57");
     snprintf(st.webAddress, sizeof(st.webAddress), "%s.local", d.settings.hostname);
@@ -386,6 +389,7 @@ EXPORT int demo_begin(uint32_t seed) {
   for (Walker& w : gRoom.walkers) w.place();
   Settings s;
   s.wifiMode = WifiMode::Home;
+  s.webLock = true;  // like a new one
   snprintf(s.wifiSsid, sizeof(s.wifiSsid), "Demo Wi-Fi");
   start(&s, false);
   return 1;

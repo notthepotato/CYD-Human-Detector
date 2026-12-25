@@ -22,6 +22,8 @@ A standalone people detector built from two cheap parts: the **ESP32-2432S028R "
 | ![Settings menu: Detection, Zones, Alerts & LED, Display, Wi-Fi](docs/images/settings-menu.png) | ![Range, angle, sensitivity, smoothing and hold time with - and + buttons](docs/images/settings-detection.png) |
 | **Join the hotspot by scanning the screen** | **Blue theme, meters** |
 | ![QR code with the hotspot name, password and address](docs/images/wifi-qr.png) | ![The radar in blue with distances in meters](docs/images/radar-blue-meters.png) |
+| **At home: open the web app by scanning the screen** | **Wi-Fi settings** |
+| ![QR code that opens the web app, with its address and password](docs/images/web-qr.png) | ![Wi-Fi settings, connected to a home network](docs/images/settings-wifi-home.png) |
 
 *Rendered at 2× by the firmware's own drawing code on a PC, with simulated people run through the real tracker. Colors on the panel vary a little between boards. More: [alerts](docs/images/settings-alerts.png), [display](docs/images/settings-display.png), [Wi-Fi](docs/images/settings-wifi.png), [battery](docs/images/settings-battery.png), [quiet hours](docs/images/settings-quiet.png), [activity](docs/images/settings-activity.png), [updates](docs/images/settings-updates.png), [system](docs/images/settings-system.png), [touch calibration](docs/images/calibrate.png), [no radar](docs/images/no-radar.png), [start-up](docs/images/splash.png).*
 
@@ -200,10 +202,10 @@ Every report (about 10 a second) goes through these steps:
 Wi-Fi is **off** until you turn it on. **Settings › Wi-Fi › Wi-Fi**:
 
 - **Hotspot:** the detector makes its own network, `HumanDetector-XXXX`, with a password made up on first start. **Join from your phone** shows a QR code: point the phone's camera at it to join. The web app usually opens by itself as a "sign in to network" page; if not, open **http://192.168.4.1**.
-- **Home:** joins your home network. To set it up: turn on the hotspot, join it from your phone, then in the web app's **Wi-Fi** tab tap **Find networks**, pick yours and enter the password (**Another network…** at the end of the list is for one that hides its name). The page shows when it's connected and its new address; the hotspot stays on two more minutes so you see that, then turns off. After that: **http://humandetector.local** (or the IP address on the detector's screen) from anything on your network.
+- **Home:** joins your home network. To set it up: turn on the hotspot, join it from your phone, then in the web app's **Wi-Fi** tab tap **Find networks**, pick yours and enter the password (**Another network…** at the end of the list is for one that hides its name). The page shows when it's connected and its new address; the hotspot stays on two more minutes so you see that, then turns off. After that: scan the code under **Open on your phone** on the detector, or open **http://humandetector.local** (or the IP address on its screen) from anything on your network.
   If it can't reach your network (wrong password, router off), it turns the hotspot back on, so you can always get in, and keeps trying once a minute while nobody is using the web app over the hotspot.
 
-The web app: **Live** (the radar, people, nearest distance, visits; it says **NO LINK** when it can't hear the detector, and reconnects by itself), **Settings** (everything on the screen and a few extras: the name on the network, time zone, a web app password), **Zones**, **Wi-Fi**, **Update** and **Log** (recent visits, download `log.csv` and your settings, restart, reset). It works with no internet, from any phone or computer browser.
+The web app: **Live** (the radar, people, nearest distance, visits; it says **NO LINK** when it can't hear the detector, and reconnects by itself), **Settings** (everything on the screen and a few extras: the name on the network, time zone, the password), **Zones**, **Wi-Fi**, **Update** and **Log** (recent visits, download `log.csv` and your settings, restart, reset). It works with no internet, from any phone or computer browser.
 
 On home Wi-Fi the detector sets its clock from the internet, so the log and the visit list show real times (joining home Wi-Fi from your phone sets the time zone too; to change it: the web app's Settings › Network).
 
@@ -263,7 +265,8 @@ It divides the voltage by 11, so 30 V becomes 2.7 V, safe for the ESP32. Then **
 | Someone standing still disappears | The radar mostly sees movement. Raise the **hold time**; check **count still targets** is on. |
 | Taps land in the wrong place | Hold **BOOT** 3 s for touch calibration. |
 | Colors look inverted | Press **BOOT** on the radar page (or Display › Invert colors). |
-| Can't find the web app on home Wi-Fi | Use the IP address shown on the detector's screen (top right); some networks block `.local` names. |
+| The web app asks for a password | It's on the detector's screen: **Settings › Wi-Fi › Open on your phone**, or scan the code there. Forgot one of your own: **New password**, on the same page. |
+| Can't find the web app on home Wi-Fi | Scan the code under **Settings › Wi-Fi › Open on your phone**, or use the IP address shown on the detector's screen (top right); some networks block `.local` names. |
 | The phone drops off the hotspot | It has no internet, and some phones switch away from such networks: when the phone asks, choose to stay connected. |
 | Update refused: "That's not Human Detector firmware" | Use `cyd-human-detector-update.bin` (or `-full.bin`) from [`prebuilt/`](prebuilt/) or a release. |
 | PlatformIO: `MissingPackageManifestError` | A download got cut off. Close VS Code, delete `platforms`, `packages`, `tools` and `.cache` in `C:\Users\<you>\.platformio` (leave `penv`), reopen and build again. |

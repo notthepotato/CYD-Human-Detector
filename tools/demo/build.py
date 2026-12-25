@@ -36,14 +36,16 @@ def version():
 def write_qr(path):
     import qrcode
 
-    q = qrcode.QRCode(border=0, error_correction=qrcode.constants.ERROR_CORRECT_L)
-    q.add_data("Just a demo: the real detector shows its Wi-Fi here.")
-    q.make(fit=True)
-    rows = q.get_matrix()
     with open(path, "w") as f:
         f.write("#pragma once\n#include <stdint.h>\n")
-        f.write("static const int kDemoQrSize = %d;\n" % len(rows))
-        f.write("static const uint8_t kDemoQr[] = {%s};\n" % ",".join(str(int(m)) for row in rows for m in row))
+        # At home, the real one opens the detector's own address. This one opens the demo.
+        for name, text in (("kDemoQr", "Just a demo: the real detector shows its Wi-Fi here."), ("kDemoWebQr", "https://notthepotato.github.io/human-detector/")):
+            q = qrcode.QRCode(border=0, error_correction=qrcode.constants.ERROR_CORRECT_L)
+            q.add_data(text)
+            q.make(fit=True)
+            rows = q.get_matrix()
+            f.write("static const int %sSize = %d;\n" % (name, len(rows)))
+            f.write("static const uint8_t %s[] = {%s};\n" % (name, ",".join(str(int(m)) for row in rows for m in row)))
 
 
 def main():

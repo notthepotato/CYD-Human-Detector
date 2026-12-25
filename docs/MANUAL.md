@@ -36,9 +36,17 @@ The detector uses radar to show where people are in front of it: up to 3 at once
 2. Open **Join from your phone** and point your phone's camera at the code.
 3. The app opens by itself. If it doesn't, open `http://192.168.4.1` in the browser.
 
-To use it over your home Wi-Fi instead, open the app's **Wi-Fi** tab, tap **Find networks**, pick yours and type its password. After that, connect your phone to your home Wi-Fi, then on the detector tap gear › **Wi-Fi** › **Open on your phone** and scan the code. Without the code, it's at `http://humandetector.local`, and asks for the password on the detector's screen.
+### On your home Wi-Fi
 
-**Prefer your own password?** In the app: Settings › Network › Your own password.
+1. In the app, open the **Wi-Fi** tab, tap **Find networks**, pick yours and type its password. This also sets the detector's time zone to your phone's.
+2. When it says **Connected**, put your phone back on your home Wi-Fi. The detector's hotspot turns off after 2 minutes.
+3. On the detector: gear › **Wi-Fi** › **Open on your phone**, and scan the code. That opens the app without typing anything.
+
+![The code that opens the app, and the password](images/web-qr.png)
+
+Without the code: open `http://humandetector.local` and type the password that's next to the code. Your phone stays logged in.
+
+**Prefer your own password?** In the app: Settings › Network › **Your own password**. Forgotten it? On the detector: gear › Wi-Fi › **New password**. Phones then need the new one.
 
 ## Common changes
 
@@ -63,6 +71,7 @@ To use it over your home Wi-Fi instead, open the app's **Wi-Fi** tab, tap **Find
 | It says **Power dipped** | Use a better cable and a stronger supply |
 | The phone can't find it | Gear › Wi-Fi › **Open on your phone**, and scan the code. The phone must be on the same Wi-Fi. |
 | The app asks for a password | It's on the detector's screen: gear › Wi-Fi › **Open on your phone**. Your own one, if you set one. Forgotten? Gear › Wi-Fi › **New password**. |
+| The time is wrong | In the app: Settings › Network › **Time zone**. The detector needs home Wi-Fi to know the time. |
 | Start over | Gear › System › **Reset all settings** |
 
 ## Updating

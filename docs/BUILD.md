@@ -55,6 +55,9 @@ Go through this for every one you build:
 - [ ] The light on the back turns red when someone is close
 - [ ] **Alerts & LED › Test beep** beeps, if it has a speaker
 - [ ] A phone can join the hotspot and see the live view
+- [ ] On your home Wi-Fi, the code under **Wi-Fi › Open on your phone** opens the web app
 - [ ] Still running after a night, and **System › Running for** says so
+
+**Before you give it to someone:** use the flasher's **Fresh install**, and pick the battery there if it has one. That removes your Wi-Fi password, makes a new password for them, and starts with the welcome steps: the four crosses and *Quick setup*.
 
 If something doesn't work, see [Troubleshooting](../README.md#troubleshooting).

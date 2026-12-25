@@ -3,21 +3,21 @@
 <style>
 @page{size:8.5in 11in;margin:0}
 *{box-sizing:border-box}
-body{margin:0;width:8.5in;height:11in;padding:.6in .65in;font:12.5pt/1.4 Helvetica,Arial,sans-serif;color:#16202a}
+body{margin:0;width:8.5in;height:11in;padding:.45in .65in;font:12.5pt/1.4 Helvetica,Arial,sans-serif;color:#16202a}
 h1{font-size:30pt;margin:0}
 .sub{color:#51606e;margin:.03in 0 .24in}
 h2{font-size:15pt;margin:0 0 .06in}
 .steps{display:grid;grid-template-columns:1fr 1fr;gap:.22in .35in}
 .step{display:grid;grid-template-columns:.42in 1fr;gap:.12in}
 .n{width:.4in;height:.4in;border-radius:50%;background:#0b6b3a;color:#fff;font-weight:700;font-size:15pt;display:grid;place-items:center}
-p{margin:0}
-.read{display:grid;grid-template-columns:3.2in 1fr;gap:.3in;margin:.3in 0;padding-top:.26in;border-top:1.5pt solid #c9d2da}
+p{margin:0}p+p{margin-top:.07in}
+.read{display:grid;grid-template-columns:3.2in 1fr;gap:.3in;margin:.22in 0;padding-top:.2in;border-top:1.5pt solid #c9d2da}
 img{width:100%;display:block;border-radius:.06in}
 dl{margin:0;display:grid;grid-template-columns:1.12in 1fr;gap:.05in .1in}
 dt{font-weight:700}dd{margin:0}
-.warn{border:1.5pt solid #b3261e;border-radius:.08in;padding:.14in .18in;margin-top:.28in}
+.warn{border:1.5pt solid #b3261e;border-radius:.08in;padding:.14in .18in;margin-top:.18in}
 .warn b{color:#b3261e}
-.foot{margin-top:.2in;color:#51606e;font-size:11pt}
+.foot{margin-top:.14in;color:#51606e;font-size:11pt}
 </style>
 <h1>Human Detector</h1><p class="sub">Quick start</p>
 <div class="steps">
@@ -35,7 +35,8 @@ dt{font-weight:700}dd{margin:0}
 <dt>NO RADAR</dt><dd>Unplug it for 10 seconds, then check the radar's cable</dd></dl></div></div>
 <h2>Use it from your phone</h2>
 <p>On the detector, tap the gear, then Wi-Fi, and switch it to Hotspot. Open <b>Join from your phone</b> and point your phone's camera at the code. If the app doesn't open by itself, go to <b>http://192.168.4.1</b></p>
-<p>To use it on your home Wi-Fi, pick your network in the app's Wi-Fi tab. Then open <b>Open on your phone</b> on the detector, in the same place, and scan that code.</p>
+<p><b>On your home Wi-Fi:</b> pick your network in the app's Wi-Fi tab, and put your phone back on it. Then on the detector tap the gear, Wi-Fi, <b>Open on your phone</b>, and scan that code.</p>
+<p><b>Asked for a password?</b> It's next to that code. Forgot your own? Gear, Wi-Fi, <b>New password</b>.</p>
 <div class="warn"><b>Not a safety, security or medical device.</b> It can miss someone who is very still, and can show people who aren't there. It doesn't measure heartbeats. Only use it where you're allowed to.</div>
 <p class="foot">Full manual: github.com/notthepotato/CYD-Human-Detector, in docs/MANUAL.md</p>
 </html>
