@@ -54,7 +54,7 @@ def flash(name, window, results):
     folder = os.path.join(out, "downloads-" + name)
     log = os.path.join(out, "pictures", "real-log.txt") if window else os.path.join(out, name + ".log")
     command = [exe, "--test-window", url, os.path.join(out, "pictures"), folder] if window else \
-        [exe, "--port", url, "--emulated", "--erase", "--battery", "custom:14.6,11.2,47,10", "--log", log, "--folder", folder]
+        [exe, "--port", url, "--emulated", "--fresh", "--battery", "custom:14.6,11.2,47,10", "--log", log, "--folder", folder]
     try:
         code = subprocess.run(command, timeout=900).returncode
     except subprocess.TimeoutExpired:

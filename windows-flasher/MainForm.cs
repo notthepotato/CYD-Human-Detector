@@ -20,7 +20,8 @@ namespace HeartbeatFlasher
         readonly Label boardNote = Note(), firmwareNote = Note(), status = Note();
         readonly LinkLabel driver = new LinkLabel { AutoSize = true, Visible = false, Margin = new Padding(3, 0, 3, 4) };
         readonly LinkLabel retry = new LinkLabel { Text = "Try again", AutoSize = true, Visible = false };
-        readonly CheckBox erase = new CheckBox { Text = "Erase everything first (settings, zones, Wi-Fi and calibration)", AutoSize = true };
+        readonly RadioButton update = new RadioButton { Text = "Update: keeps the settings, zones, Wi-Fi and calibration on the sensor", AutoSize = true, Checked = true, Margin = new Padding(3, 2, 3, 0) };
+        readonly RadioButton fresh = new RadioButton { Text = "Fresh install: wipes the board first. For a new board, or one that acts up", AutoSize = true, Margin = new Padding(3, 0, 3, 3) };
         readonly Picker batteries = new Picker { Dock = DockStyle.Fill };
         readonly Label batteryNote = Note();
         readonly FlowLayoutPanel custom = new FlowLayoutPanel { AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, Visible = false, Margin = new Padding(0, 2, 0, 0) };
@@ -68,7 +69,7 @@ namespace HeartbeatFlasher
             last.Controls.Add(wipe, 0, 0);
             last.Controls.Add(wipeNote, 1, 0);
             var rows = new Control[] { Heading("1.  Plug the sensor into this PC with a USB cable"), boards, boardNote, driver,
-                Heading("2.  Firmware"), firmwareNote, retry, erase,
+                Heading("2.  Firmware"), firmwareNote, retry, update, fresh,
                 Heading("3.  Battery"), batteries, custom, batteryNote, install, bar, status,
                 Heading("4.  If something breaks"), last, details, log };
             foreach (var c in rows)
@@ -101,6 +102,7 @@ namespace HeartbeatFlasher
             other.LinkClicked += (s, e) => { Use(theme.IsDark ? Theme.Light : Theme.Dark); theme.Remember(); };
             install.Click += (s, e) => Install();
             boards.SelectedIndexChanged += (s, e) => UpdateControls();
+            fresh.CheckedChanged += (s, e) => UpdateControls();
             retry.LinkClicked += (s, e) => GetFirmware();
             driver.LinkClicked += (s, e) => { if (missingDriver != null) Process.Start(Board.DriverPage(missingDriver)); };
             details.LinkClicked += (s, e) => ShowDetails(!log.Visible);
@@ -222,7 +224,7 @@ namespace HeartbeatFlasher
             if (batteries.SelectedItem == null) return;     // still being made
             var battery = Chosen();
             custom.Visible = battery.IsCustom;
-            Say(batteryNote, (battery.IsCustom ? "R1 goes from battery + to IO35, R2 from IO35 to GND. " : "") + (battery.Problem ?? battery.Wiring), battery.Problem != null ? Tone.Bad : Tone.Soft);
+            Say(batteryNote, (battery.IsCustom ? "R1 goes from battery + to IO35, R2 from IO35 to GND. " : "") + (battery.Problem ?? (fresh.Checked && battery == Battery.Leave ? "The battery gauge is off after a fresh install." : battery.Wiring)), battery.Problem != null ? Tone.Bad : Tone.Soft);
             batteries.Enabled = !busy;
             foreach (var box in new[] { full, empty, r1, r2 }) box.ReadOnly = busy;
             var board = boards.SelectedItem as Board;
@@ -233,8 +235,8 @@ namespace HeartbeatFlasher
                 : board.Likely ? "Found it." : "This may not be the sensor. Check before installing.";
             driver.Visible = missingDriver != null && boards.Items.Count == 0;
             driver.Text = "Get the driver";
-            boards.Enabled = erase.AutoCheck = erase.TabStop = !busy;    // Windows writes a disabled checkbox in black, dark or not
-            erase.ForeColor = busy ? theme.ButtonOffText : theme.Text;
+            boards.Enabled = update.AutoCheck = fresh.AutoCheck = !busy;    // Windows writes a disabled one in black, dark or not
+            update.ForeColor = fresh.ForeColor = busy ? theme.ButtonOffText : theme.Text;
             install.Enabled = !busy && firmware != null && board != null && battery.Problem == null;
             install.BackColor = install.Enabled ? theme.Button : theme.ButtonOff;
             install.ForeColor = install.Enabled ? Color.White : theme.ButtonOffText;
@@ -250,12 +252,12 @@ namespace HeartbeatFlasher
         void Install()
         {
             var board = (Board)boards.SelectedItem;
-            bool keep = !erase.Checked;
+            bool keep = update.Checked;
             var battery = Chosen();
-            if (!keep && MessageBox.Show(this, "This erases the settings, zones, Wi-Fi password and calibration on the sensor. Go on?", Text,
+            if (!keep && MessageBox.Show(this, "A fresh install wipes the board first: the settings, zones, Wi-Fi password and calibration on it are gone for good. Go on?", Text,
                 MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) != DialogResult.Yes) return;
             var f = firmware;
-            Work(flasher => flasher.Install(f, board.Port, keep, battery), () => Finished(f));
+            Work(flasher => flasher.Install(f, board.Port, keep, battery), () => Finished(f, keep));
         }
 
         void Wipe()
@@ -292,10 +294,10 @@ namespace HeartbeatFlasher
             bar.Value = percent;
         }
 
-        void Finished(Firmware f)
+        void Finished(Firmware f, bool kept = true)
         {
             busy = bar.Visible = false;
-            Say(status, "Done. Version " + f.Version + " is on the sensor, and it's starting now.", Tone.Good);
+            Say(status, "Done. Version " + f.Version + " is on the sensor, and it's starting now." + (kept ? "" : " It's like new: follow the steps on its screen."), Tone.Good);
         }
 
         void Wiped()
@@ -337,6 +339,7 @@ namespace HeartbeatFlasher
                 ["7-one-cell"] = w => { w.ShowFirmware(f); w.ShowBoards(board, null); w.batteries.SelectedItem = Battery.Cell; },
                 ["8-custom"] = w => { w.ShowFirmware(f); w.ShowBoards(board, null); w.batteries.SelectedIndex = 4; },
                 ["9-custom-unsafe"] = w => { w.ShowFirmware(f); w.ShowBoards(board, null); w.batteries.SelectedIndex = 4; w.full.Text = "25.2"; w.Say(w.status, ""); },
+                ["14-fresh"] = w => { w.ShowFirmware(f); w.ShowBoards(board, null); w.fresh.Checked = true; w.Finished(f, false); },
                 ["10-erased"] = w => { w.ShowFirmware(f); w.ShowBoards(board, null); w.Wiped(); },
                 ["11-details"] = w => { w.ShowFirmware(f); w.ShowBoards(board, null); w.Finished(f); w.ShowDetails(true); w.AddLog("esptool finished with code 0"); },
                 ["12-wide"] = w =>

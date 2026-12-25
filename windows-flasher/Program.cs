@@ -31,7 +31,7 @@ namespace HeartbeatFlasher
 
         /// <summary>
         /// The same without the window:
-        ///   Heartbeat-Flasher.exe --port COM5 [--erase] [--log FILE]
+        ///   Heartbeat-Flasher.exe --port COM5 [--fresh] [--log FILE]
         ///   Heartbeat-Flasher.exe --port COM5 --erase-only      (wipes the board, installs nothing)
         ///       [--battery leave|none|pack|cell|custom:FULL,EMPTY,R1,R2]   (volts, volts, kOhm, kOhm)
         /// For the tests: --emulated (see Flasher.cs), --folder (where downloads are kept).
@@ -49,7 +49,7 @@ namespace HeartbeatFlasher
                     switch (left.Dequeue())
                     {
                         case "--port": port = left.Dequeue(); break;
-                        case "--erase": erase = true; break;
+                        case "--fresh": erase = true; break;
                         case "--erase-only": eraseOnly = true; break;
                         case "--battery": battery = Battery.Parse(left.Dequeue()); break;
                         case "--log": log = left.Dequeue(); break;
