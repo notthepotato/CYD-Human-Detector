@@ -241,7 +241,7 @@ const char* Ui::title() const {
     case Page::Alerts: return "Alerts";
     case Page::Display: return "Display";
     case Page::Wifi: return "Wi-Fi";
-    case Page::WifiQr: return "Join the hotspot";
+    case Page::WifiQr: return "On your phone";
     case Page::Battery: return "Battery";
     case Page::Activity: return "Activity";
     case Page::Updates: return "Updates";
@@ -350,7 +350,11 @@ int Ui::buildRows(const Status& st, Row* rows) const {
       add(Kind::Number, R_Beeps, "Beeps", v);
       toggle(R_UpsideDown, "Upside down", s.rotation == 3);
       add(Kind::Choice, R_WifiMode, "Wi-Fi", kWifiModeNames[(int)s.wifiMode % 3]);
-      if (st.hotspotOn) add(Kind::Link, R_ShowQr, "Join from your phone", "QR");
+      if (st.onHomeWifi) {
+        add(Kind::Link, R_ShowQr, "Open on your phone", "QR");
+      } else if (st.hotspotOn) {
+        add(Kind::Link, R_ShowQr, "Join from your phone", "QR");
+      }
       add(Kind::Button, R_SetupDone, "Done");
       break;
 
@@ -449,14 +453,18 @@ int Ui::buildRows(const Status& st, Row* rows) const {
         add(Kind::Info, R_WifiStatus, "Status", st.wifiLine);
         if (st.webAddress[0]) add(Kind::Info, R_WebAddress, "Web app", st.webAddress);
       }
-      if (st.hotspotOn) add(Kind::Link, R_ShowQr, "Join from your phone", "QR");
+      if (st.onHomeWifi) {
+        add(Kind::Link, R_ShowQr, "Open on your phone", "QR");
+      } else if (st.hotspotOn) {
+        add(Kind::Link, R_ShowQr, "Join from your phone", "QR");
+      }
       add(Kind::Info, R_HomeNetwork, "Home network", s.wifiSsid[0] ? s.wifiSsid : "Not set");
       if (!s.wifiSsid[0]) {
         add(Kind::Text, R_WifiHelp, "To join your home Wi-Fi: turn on the hotspot, join it from your phone, then pick your network in the web app.");
       } else {
         add(Kind::Danger, R_ForgetWifi, "Forget home network");
       }
-      add(Kind::Button, R_NewHotspotPw, "New hotspot password");
+      add(Kind::Button, R_NewHotspotPw, s.webLock ? "New password" : "New hotspot password");
       break;
 
     case Page::Battery:
@@ -717,7 +725,7 @@ void Ui::activate(const Row& row, int delta, uint32_t nowMs) {
       return;
     }
     case R_NewHotspotPw:
-      confirm("New hotspot password?", "Phones that joined before will", "need the new one (scan the QR).", "Change",
+      confirm(s.webLock ? "New password?" : "New hotspot password?", "Phones that joined before will", "need the new one (scan the QR).", "Change",
               Action::NewHotspotPassword, false);
       return;
 
@@ -1493,8 +1501,8 @@ void Ui::drawFieldCal(Canvas8& c) {
 void Ui::drawQr(Canvas8& c, const Status& st) {
   c.clear(Bg);
   drawHeader(c, title());
-  if (!st.hotspotOn || !st.qr || st.qrSize <= 0) {
-    c.textCentered("The hotspot is off", 160, 120, &Sans9, TextDim);
+  if ((!st.hotspotOn && !st.onHomeWifi) || !st.qr || st.qrSize <= 0) {
+    c.textCentered("Wi-Fi is off", 160, 120, &Sans9, TextDim);
     return;
   }
   const int area = 196;
@@ -1510,6 +1518,24 @@ void Ui::drawQr(Canvas8& c, const Status& st) {
   }
   int x = x0 + side + 10, y = kHeaderH + 10;
   c.small("Point your phone's", x, y, TextDim);
+  if (st.onHomeWifi) {
+    c.small("camera here. It has", x, y + 10, TextDim);
+    c.small("to be on the same", x, y + 20, TextDim);
+    c.small("Wi-Fi.", x, y + 30, TextDim);
+    c.small("Or open", x, y + 50, TextDim);
+    c.small(st.ipAddress, x, y + 62, Accent);
+    if (x + 6 * (int)strlen(st.webAddress) <= Canvas8::W) {  // a long name doesn't fit
+      c.small("or", x, y + 74, TextDim);
+      c.small(st.webAddress, x, y + 86, Accent);
+    }
+    if (st.radar.settings && st.radar.settings->webPassword[0]) {
+      c.small("with your password", x, y + 108, TextDim);
+    } else if (st.radar.settings && st.radar.settings->webLock) {
+      c.small("Password", x, y + 108, TextDim);
+      c.small(st.hotspotPassword, x, y + 120, Accent);
+    }
+    return;
+  }
   c.small("camera here to join.", x, y + 10, TextDim);
   c.small("Or join by hand:", x, y + 30, TextDim);
   c.small(st.hotspotName, x, y + 42, Text);

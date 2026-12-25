@@ -43,6 +43,7 @@ struct Status {
   char webAddress[48] = "";    // "humandetector.local", "192.168.4.1"
   char ipAddress[16] = "";
   bool hotspotOn = false;
+  bool onHomeWifi = false;     // the QR code opens the web app then, instead of joining the hotspot
   char hotspotName[33] = "";
   char hotspotPassword[17] = "";
   const uint8_t* qr = nullptr;  // QR code modules, row by row, 1 = dark

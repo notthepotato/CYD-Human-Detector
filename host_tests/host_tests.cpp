@@ -805,6 +805,39 @@ static void testFirmwareImage() {
       CHECK(strcmp(fs.info().version, "2.1.0") == 0);
     }
   }
+  // Signatures: never installed themselves, and needed only when there's a key.
+  struct FakeCheck : SignatureCheck {
+    Bytes seen;
+    void begin() override { seen.clear(); }
+    void add(const uint8_t* d, size_t n) override { seen.insert(seen.end(), d, d + n); }
+    bool valid(const uint8_t s[64]) override { return s[0] == 7 && s[63] == 9; }
+  };
+  for (uint32_t seed = 1; seed <= 30; seed++) {
+    for (const Bytes& plain : {app, whole}) {
+      Bytes good = plain;
+      good.insert(good.end(), kSignatureMagic, kSignatureMagic + 16);
+      good.resize(good.size() + 64, 1);
+      good[good.size() - 64] = 7, good.back() = 9;
+      Bytes wrong = good;
+      wrong.back() = 8;
+      FakeCheck check;
+      {
+        FakeSink sink;
+        FirmwareStream fs(sink, &check);
+        CHECK(streamFile(fs, good, seed) && sink.got == app && check.seen == app && sink.ended);
+      }
+      {
+        FakeSink sink;
+        FirmwareStream fs(sink);  // no key: the signature doesn't matter, and isn't installed
+        CHECK(streamFile(fs, wrong, seed) && sink.got == app && sink.ended);
+      }
+      for (const Bytes& file : {wrong, plain}) {
+        FakeSink sink;
+        FirmwareStream fs(sink, &check);
+        CHECK(!streamFile(fs, file, seed) && sink.aborted && !sink.ended && strstr(fs.message(), "sign"));
+      }
+    }
+  }
   // Anything else is refused before a byte is written.
   struct Case {
     Bytes file;

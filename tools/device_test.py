@@ -34,6 +34,8 @@ def check(ok, what):
 
 
 class Sim:
+    always = {}  # headers for every request
+
     def __init__(self, exe, *settings):
         with socket.socket() as s:
             if s.connect_ex(("127.0.0.1", PORT)) == 0:
@@ -52,7 +54,7 @@ class Sim:
 
     def request(self, method, path, body=None, headers=None, timeout=12):
         c = http.client.HTTPConnection("127.0.0.1", PORT, timeout=timeout)
-        c.request(method, path, body, headers or {})
+        c.request(method, path, body, {**self.always, **(headers or {})})
         r = c.getresponse()
         data = r.read()
         c.close()
@@ -250,6 +252,16 @@ def main():
     sim.request("POST", "/api/settings", "web_password=", {"Content-Type": "application/x-www-form-urlencoded", "X-Detector": "1", **auth})
     check(wait(lambda: sim.get("/api/status")[0] == 200, 2), "... and can be removed")
 
+    # --- the detector's own password: for home Wi-Fi, not for its hotspot
+    pw = sim.ask("password").split()[-1]
+    sim.post("/api/settings", {"web_lock": "on"})
+    time.sleep(0.5)
+    status, _, headers = sim.request("GET", "/")
+    cookie = headers.get("Set-Cookie", "").split(";")[0]
+    check(status == 200 and sim.get("/api/status")[0] == 200 and cookie.startswith("login=") and pw not in cookie,
+          "with the lock on, the hotspot stays open and hands out a login for later")
+    sim.always = {"Cookie": cookie}  # the browser keeps it, so it can see how joining goes
+
     # --- joining the home network from the hotspot
     sim.post("/api/wifi", {"ssid": "Home", "password": "wrong-one"})
     check(wait(lambda: sim.json("/api/wifi")["state"] == "connecting", 2), "joining starts")
@@ -275,6 +287,33 @@ def main():
     sim.say("quit")
     sim.p.wait(5)
     log = sim.log()
+
+    # --- the lock on home Wi-Fi
+    sim = Sim(exe, "wifi_ssid=Home", "wifi_password=secret123", "wifi=home", "web_lock=on")
+    pw = sim.ask("password").split()[-1]
+    check(wait(lambda: sim.get("/api/status")[0] == 401, 6), "on home Wi-Fi it asks for the password")
+    page = sim.get("/")
+    check(page[0] == 401 and b"/api/login" in page[1] and pw.encode() not in page[1] and all(
+        sim.get(p)[0] == 401 for p in ("/api/settings", "/api/config.txt", "/api/log.csv", "/api/wifi", "/events")), "... for everything, with a login page")
+    check(sim.post("/api/action", {"do": "restart"})[0] == 401 and sim.upload(fw)[0] == 401, "... also for changes and updates")
+    form = {"Content-Type": "application/x-www-form-urlencoded"}
+    status, _, h = sim.request("POST", "/api/login", "password=" + pw, form)
+    cookie = h.get("Set-Cookie", "").split(";")[0]
+    check(status == 303 and "HttpOnly" in h["Set-Cookie"] and sim.get("/api/status", Cookie=cookie)[0] == 200 and
+          sim.get("/", Cookie="a=b; " + cookie)[0] == 200, "the right password lets you in")
+    status, _, h = sim.request("GET", "/?key=" + pw)
+    check(status == 303 and h["Location"] == "/" and h.get("Set-Cookie", "").split(";")[0] == cookie, "so does the code on the screen")
+    check(sim.get("/api/status", Cookie="login=" + "0" * 40)[0] == 401 and sim.get("/api/status", Cookie="login=")[0] == 401, "a made-up login doesn't")
+    codes = [sim.request("POST", "/api/login", "password=guess%d" % i, form)[0] for i in range(7)]
+    check(codes == [401] * 4 + [429] * 3, "guessing is stopped after 5 tries (%s)" % codes)
+    basic = {"Authorization": "Basic " + base64.b64encode(b"admin:" + pw.encode()).decode()}
+    check(sim.request("POST", "/api/login", "password=" + pw, form)[0] == 429 and sim.get("/api/status", **basic)[0] == 401 and
+          sim.get("/api/status", Cookie=cookie)[0] == 200, "... while whoever is logged in goes on")
+    time.sleep(30.5)
+    check(sim.get("/api/status", **basic)[0] == 200, "... for 30 seconds")
+    sim.say("quit")
+    sim.p.wait(5)
+    log += sim.log()
 
     # --- switched on with a home network already saved
     sim = Sim(exe, "wifi_ssid=Home", "wifi_password=secret123", "wifi=home")

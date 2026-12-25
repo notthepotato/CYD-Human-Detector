@@ -11,12 +11,14 @@
 #include <freertos/queue.h>
 #include <freertos/semphr.h>
 #include <lwip/sockets.h>
+#include <mbedtls/sha256.h>
 #include <time.h>
 
 #include "firmware_image.h"
 #include "mqtt_link.h"
 #include "ota.h"
 #include "storage.h"
+#include "update_signature.h"
 #include "web_page.h"
 #include "event_log.h"
 
@@ -32,6 +34,7 @@ struct Config {
   char hotspotPassword[17] = "";
   char hostname[25] = "humandetector";
   char webPassword[33] = "";
+  bool webLock = false;
   char timezone[48] = "";
 };
 
@@ -302,7 +305,7 @@ void applyConfig(const Config& c) {
   bool apChanged = strcmp(c.hotspotPassword, old.hotspotPassword) != 0;
   bool homeChanged = strcmp(c.ssid, old.ssid) || strcmp(c.password, old.password);
   bool hostChanged = strcmp(c.hostname, old.hostname) != 0;
-  if (!modeChanged && !apChanged && !homeChanged && !hostChanged) return;  // e.g. only the web password
+  if (!modeChanged && !apChanged && !homeChanged && !hostChanged) return;  // e.g. only the web app's password
 
   switch (c.mode) {
     case WifiMode::Off:
@@ -441,14 +444,114 @@ bool calledByName() {
   return false;
 }
 
+// What the web app asks for, or "" if it's open.
+const char* webPassword() {
+  if (gActive.webPassword[0]) return gActive.webPassword;
+  if (!gActive.webLock) return "";
+  // Whoever is on the hotspot has already used this password to join it.
+  if (gApOn && gState != State::Connected) return "";
+  return gActive.hotspotPassword;
+}
+
+// Slows down guessing: after 5 wrong passwords, none are looked at for 30 seconds. Browsers that are
+// already logged in don't notice.
+int gWrong = 0;
+uint32_t gWrongMs = 0;
+
+bool tooManyWrong() {
+  if (gWrong >= 5 && millis() - gWrongMs >= 30000) gWrong = 0;
+  return gWrong >= 5;
+}
+
+bool rightPassword(const String& typed) {
+  if (tooManyWrong()) return false;
+  if (typed == webPassword()) {
+    gWrong = 0;
+    return true;
+  }
+  gWrong++;
+  gWrongMs = millis();
+  if (gWrong == 5) event_log::event("5 wrong web app passwords: waiting 30 s");
+  return false;
+}
+
+// What a logged-in browser shows: made from the password, so it outlives a restart and stops working
+// when the password changes.
+String loginToken(const char* password) {
+  char text[80];
+  snprintf(text, sizeof(text), "%s:%08X%08X", password, (unsigned)(ESP.getEfuseMac() >> 32), (unsigned)ESP.getEfuseMac());
+  uint8_t hash[32];
+  mbedtls_sha256((const uint8_t*)text, strlen(text), hash, 0);
+  char hex[41];
+  for (int i = 0; i < 20; i++) snprintf(hex + 2 * i, 3, "%02x", hash[i]);
+  return hex;
+}
+
+void sendLoginCookie(const char* password) {
+  gServer.sendHeader("Set-Cookie", "login=" + loginToken(password) + "; Path=/; Max-Age=31536000; HttpOnly; SameSite=Strict");
+}
+
+bool loggedIn() {
+  const char* password = webPassword();
+  if (!password[0]) return true;
+  if (gServer.header("Cookie").indexOf("login=" + loginToken(password)) >= 0) return true;
+  if (!gServer.header("Authorization").length() || tooManyWrong()) return false;  // for scripts: user name admin
+  if (gServer.authenticate("admin", password)) return true;
+  return rightPassword(String());  // counts as a wrong one
+}
+
+const char kLoginPage[] =
+    "<!DOCTYPE html><meta charset=utf-8><meta name=viewport content='width=device-width'><title>Human Detector</title>"
+    "<style>body{background:#0b0f0d;color:#e6efe9;font:17px system-ui,sans-serif;margin:0;display:grid;place-items:center;"
+    "min-height:90vh}form{width:min(300px,86vw)}h1{font-size:22px}p{color:#9fb0a6;line-height:1.4}input,button{font:inherit;"
+    "box-sizing:border-box;width:100%%;padding:12px;border-radius:10px;border:1px solid #35443b;background:#141b17;color:inherit}"
+    "button{margin-top:10px;background:#2f9e5b;border:0;color:#fff}b{color:#ff9d8a}</style>"
+    "<form method=post action=/api/login><h1>Human Detector</h1>%s"
+    "<p><label for=p>%s</label></p><input id=p name=password type=password autocomplete=current-password "
+    "autocapitalize=off autofocus required maxlength=32><button>Open</button></form>";
+
+void sendLoginPage(int code, const char* problem) {
+  char page[1500];
+  snprintf(page, sizeof(page), kLoginPage, problem,
+           gActive.webPassword[0] ? "Type the web app password."
+                                  : "Type the password on the detector&#39;s screen, or scan the code there: tap the gear, "
+                                    "Wi-Fi, <i>Open on your phone</i>.");
+  gServer.sendHeader("Cache-Control", "no-store");
+  gServer.sendHeader("X-Frame-Options", "DENY");
+  gServer.send(code, "text/html", page);
+}
+
+// The login page's form, and the code on the screen (/?key=...).
+void logIn(const String& typed) {
+  if (rightPassword(typed)) {
+    sendLoginCookie(webPassword());
+    gServer.sendHeader("Location", "/");
+    gServer.send(303, "text/plain", "");
+  } else if (tooManyWrong()) {
+    sendLoginPage(429, "<b>Too many wrong tries.</b> Wait 30 seconds.");
+  } else {
+    sendLoginPage(401, "<b>That&#39;s not it.</b> Try again.");
+  }
+}
+
+void handleLogin() {
+  if (!calledByName()) {
+    gServer.send(403, "text/plain", "");
+  } else if (!webPassword()[0]) {
+    gServer.sendHeader("Location", "/");
+    gServer.send(303, "text/plain", "");
+  } else {
+    logIn(gServer.arg("password"));
+  }
+}
+
 bool authorized() {
   if (!calledByName()) {
     gServer.send(403, "text/plain", String("Open the detector by its address, or as http://") + gActive.hostname + ".local");
     return false;
   }
-  if (!gActive.webPassword[0]) return true;
-  if (gServer.authenticate("admin", gActive.webPassword)) return true;
-  gServer.requestAuthentication(BASIC_AUTH, "Human Detector", "Password needed (user name: admin)");
+  if (loggedIn()) return true;
+  gServer.send(401, "application/json", "{\"ok\":false,\"error\":\"Password needed: reload this page\"}");
   return false;
 }
 
@@ -482,7 +585,17 @@ void handleRoot() {
     handleCaptive();
     return;
   }
-  if (!authorized()) return;  // asked here, the browser remembers it for everything the page loads
+  if (calledByName() && webPassword()[0] && gServer.hasArg("key")) {
+    logIn(gServer.arg("key"));
+    return;
+  }
+  if (calledByName() && !loggedIn()) {
+    sendLoginPage(tooManyWrong() ? 429 : 401, "");
+    return;
+  }
+  if (!authorized()) return;
+  // A phone that sets up home Wi-Fi over the hotspot stays logged in once the detector has joined.
+  if (gActive.webLock && !webPassword()[0]) sendLoginCookie(gActive.hotspotPassword);
   gServer.sendHeader("Content-Encoding", "gzip");
   gServer.sendHeader("Cache-Control", "no-cache");
   gServer.sendHeader("X-Frame-Options", "DENY");  // no other site can show it and steer your taps
@@ -833,11 +946,10 @@ void handleUpload() {
     case UPLOAD_FILE_START: {
       gUploadOk = false;
       gUploadMessage[0] = '\0';
-      gUploadRejected = !gServer.hasHeader("X-Detector") || !calledByName() ||
-                        (gActive.webPassword[0] && !gServer.authenticate("admin", gActive.webPassword));
+      gUploadRejected = !gServer.hasHeader("X-Detector") || !calledByName() || !loggedIn();
       if (gUploadRejected) return;
       delete gStream;
-      gStream = new FirmwareStream(gSink);
+      gStream = new FirmwareStream(gSink, updateSignatureCheck());
       gUpdatePercent = 0;
       event_log::event("Firmware upload: %s", up.filename.c_str());
       break;
@@ -881,6 +993,15 @@ void handleUploadDone() {
   delete gStream;
   gStream = nullptr;
   if (gUploadOk) gRestartAtMs = millis() + 1500;  // after the reply has gone out
+}
+
+void closeLiveViews() {
+  for (Listener& l : gListeners) {
+    if (!l.used) continue;
+    l.client.stop();
+    l.used = false;
+    l.client = NetworkClient();
+  }
 }
 
 void handleEvents() {
@@ -993,6 +1114,8 @@ class LongPosts : public RequestHandler {
       handleWifiPost();
     } else if (method == HTTP_POST && uri == "/api/action") {
       handleAction();
+    } else if (method == HTTP_POST && uri == "/api/login") {
+      handleLogin();
     } else {
       handleNotFound();
     }
@@ -1005,8 +1128,8 @@ class LongPosts : public RequestHandler {
 
 void startServerOnce() {
   if (gServerStarted) return;
-  static const char* kHeaders[] = {"Authorization", "X-Detector"};
-  gServer.collectHeaders(kHeaders, 2);
+  static const char* kHeaders[] = {"Authorization", "X-Detector", "Cookie"};
+  gServer.collectHeaders(kHeaders, 3);
   gServer.addHandler(new LongPosts());
   gServer.on("/", HTTP_GET, handleRoot);
   gServer.on("/api/status", HTTP_GET, handleStatus);
@@ -1039,7 +1162,11 @@ void task(void*) {
         dirty = true;
       }
     }
-    if (dirty) applyConfig(next);
+    if (dirty) {
+      const String before = webPassword();
+      applyConfig(next);
+      if (before != webPassword()) closeLiveViews();  // they have to log in again, or can stop asking
+    }
     // Read the clock here, not before applyConfig(): starting to join takes tens of milliseconds, and a
     // join that began after "now" would look 49 days old and be given up on at once.
     tickWifi(millis());
@@ -1072,6 +1199,7 @@ Config configFrom(const Settings& s) {
   snprintf(c.hotspotPassword, sizeof(c.hotspotPassword), "%s", s.hotspotPassword);
   snprintf(c.hostname, sizeof(c.hostname), "%s", s.hostname);
   snprintf(c.webPassword, sizeof(c.webPassword), "%s", s.webPassword);
+  c.webLock = s.webLock;
   snprintf(c.timezone, sizeof(c.timezone), "%s", s.timezone);
   return c;
 }

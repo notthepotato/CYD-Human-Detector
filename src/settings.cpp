@@ -258,6 +258,8 @@ const KeyInfo kKeys[] = {
     {"wifi_password", nullptr, true},
     {"hotspot_password", nullptr, true},
     {"hostname", "\n# The web app's name on your network: http://humandetector.local\n", false},
+    {"web_lock", "\n# Ask for a password in the web app (on / off): the one on the detector's screen, under\n"
+                 "# Settings > Wi-Fi, or web_password if you've set one.\n", false},
     {"web_password", nullptr, true},
     {"timezone", "\n# For the times in the log (needs home Wi-Fi). pacific, mountain, arizona, central,\n"
                  "# eastern, alaska, hawaii, atlantic, uk, central-europe, india, japan,\n"
@@ -725,6 +727,9 @@ ConfigLine applySetting(const char* key, const char* value, Settings& s, char* w
       return fail(why, whyLen, "hostname: 1 to 24 letters, digits or -");
     }
     copyText(s.hostname, sizeof(s.hostname), lowered);
+  } else if (equalsNoCase(key, "web_lock")) {
+    if (!parseOnOff(value, on)) return fail(why, whyLen, "web_lock: on or off");
+    s.webLock = on;
   } else if (equalsNoCase(key, "web_password")) {
     if (strlen(value) > 32 || !printable(value)) return fail(why, whyLen, "web_password: up to 32 characters");
     copyText(s.webPassword, sizeof(s.webPassword), value);
@@ -911,6 +916,8 @@ bool formatSetting(const char* key, const Settings& s, char* out, size_t outLen)
     formatString(s.hotspotPassword, out, outLen);
   } else if (!strcmp(key, "hostname")) {
     copyText(out, outLen, s.hostname);
+  } else if (!strcmp(key, "web_lock")) {
+    onOff(s.webLock);
   } else if (!strcmp(key, "web_password")) {
     formatString(s.webPassword, out, outLen);
   } else if (!strcmp(key, "timezone")) {

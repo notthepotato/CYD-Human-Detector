@@ -14,7 +14,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#define FW_VERSION "2.12.1"
+#define FW_VERSION "2.13.0"
 #define FW_BOARD "ESP32-2432S028R"
 
 struct FirmwareTag {
@@ -58,6 +58,24 @@ ImageCheck inspectFile(const uint8_t* start, size_t len, bool* fullImage, ImageI
 // "2.0.1" vs "2.0.0": < 0, 0 or > 0.
 int compareVersions(const char* a, const char* b);
 
+// A signed update has this after the app: who made it, checked before it's made the one to start.
+// It's left out of what's installed. Made by tools/sign_update.py.
+struct FirmwareSignature {
+  char magic[16];     // kSignatureMagic
+  uint8_t value[64];  // ECDSA P-256 over the app's SHA-256: r, then s
+};
+static_assert(sizeof(FirmwareSignature) == 80, "FirmwareSignature layout is part of the file format");
+constexpr char kSignatureMagic[16] = "CYDHD-SIGNATURE";
+
+// Checks a signature. The real one is in update_signature.cpp.
+class SignatureCheck {
+ public:
+  virtual ~SignatureCheck() {}
+  virtual void begin() = 0;
+  virtual void add(const uint8_t* data, size_t len) = 0;  // the app, in pieces
+  virtual bool valid(const uint8_t signature[64]) = 0;
+};
+
 // Where the app goes. On the board this wraps Arduino's Update.
 class FirmwareSink {
  public:
@@ -70,10 +88,11 @@ class FirmwareSink {
 };
 
 // Feeds a .bin, a piece at a time, into a sink: skips the bootloader part of a full image,
-// checks the header before writing anything, then streams the rest.
+// checks the header before writing anything, then streams the rest. With a SignatureCheck, only an update
+// with a valid signature is made the one to start; without one (nullptr), any Human Detector firmware is.
 class FirmwareStream {
  public:
-  explicit FirmwareStream(FirmwareSink& sink) : sink_(sink) {}
+  explicit FirmwareStream(FirmwareSink& sink, SignatureCheck* signature = nullptr) : sink_(sink), signature_(signature) {}
 
   bool write(const uint8_t* data, size_t len);  // false: failed (see message())
   bool finish();                                // after the last byte; true = installed
@@ -89,8 +108,13 @@ class FirmwareStream {
  private:
   enum class Phase : uint8_t { Start, Skip, Header, Body, Done, Failed };
   void fail(const char* message);
+  bool body(const uint8_t* data, size_t len);     // keeps back the end, which may be a signature
+  bool install(const uint8_t* data, size_t len);
 
   FirmwareSink& sink_;
+  SignatureCheck* signature_;
+  uint8_t end_[sizeof(FirmwareSignature)];
+  size_t endLen_ = 0;
   Phase phase_ = Phase::Start;
   bool fullImage_ = false;
   size_t received_ = 0;

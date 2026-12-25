@@ -27,11 +27,11 @@ def find_gfx():
     sys.exit("Adafruit GFX Library not found: build the firmware once (pio run) first")
 
 
-def write_qr(path):
+def write_qr(path, text):
     import qrcode
 
     q = qrcode.QRCode(border=0, error_correction=qrcode.constants.ERROR_CORRECT_L)
-    q.add_data("WIFI:T:WPA;S:HumanDetector-3F2A;P:k7mvq2xa;;")
+    q.add_data(text)
     q.make(fit=True)
     with open(path, "w") as f:
         for row in q.get_matrix():
@@ -51,7 +51,8 @@ def main():
                               + sources, cwd=ROOT)
         frames = os.path.join(work, "frames")
         os.makedirs(frames)
-        write_qr(os.path.join(frames, "qr.txt"))
+        write_qr(os.path.join(frames, "qr.txt"), "WIFI:T:WPA;S:HumanDetector-3F2A;P:k7mvq2xa;;")
+        write_qr(os.path.join(frames, "qr-web.txt"), "http://192.168.1.57/?key=k7mvq2xa")
         subprocess.check_call([exe, frames])
         os.makedirs(OUT, exist_ok=True)
 

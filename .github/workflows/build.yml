@@ -66,10 +66,16 @@ jobs:
           cp .pio/build/cyd/firmware.bin dist/cyd-human-detector-update.bin
           ls -l dist
       - name: Wi-Fi and web server tests (the firmware's own code, on this computer)
-        run: python3 tools/device_test.py
-      - name: Home Assistant (MQTT) tests, against a real broker
         run: |
           sudo apt-get update -q > /dev/null
+          sudo apt-get install -y -q libmbedtls-dev > /dev/null
+          python3 tools/device_test.py
+      - name: Signed updates
+        run: |
+          pip install -q cryptography
+          python3 tools/sign_test.py
+      - name: Home Assistant (MQTT) tests, against a real broker
+        run: |
           sudo apt-get install -y -q mosquitto mosquitto-clients > /dev/null
           python3 tools/mqtt_test.py
       - name: Web app in a browser, against the firmware's own web server
@@ -143,6 +149,16 @@ jobs:
         run: |
           version=$(sed -n 's/#define FW_VERSION "\(.*\)"/\1/p' include/firmware_image.h)
           test "v$version" = "${GITHUB_REF_NAME}" || { echo "Tag ${GITHUB_REF_NAME} but FW_VERSION is $version"; exit 1; }
+      # With a key in include/update_key.h, detectors only install signed updates. The secret key is in the
+      # repository's secrets: see docs/SIGNING.md.
+      - name: Sign
+        env:
+          UPDATE_SIGNING_KEY: ${{ secrets.UPDATE_SIGNING_KEY }}
+        run: |
+          if grep -q '#define UPDATE_KEY ""' include/update_key.h; then echo "No key: not signing"; exit 0; fi
+          pip install -q cryptography
+          python3 tools/sign_update.py sign dist/*.bin
+          python3 tools/sign_update.py check dist/*.bin
       - name: Publish
         env:
           GH_TOKEN: ${{ github.token }}

@@ -109,7 +109,10 @@ struct Settings {
   char wifiPassword[64] = "";
   char hotspotPassword[17] = "";  // made up on first start if empty
   char hostname[25] = "humandetector";
-  char webPassword[33] = "";      // empty = no password for the web app
+  char webPassword[33] = "";      // the owner's own password for the web app; empty = see webLock
+  // The web app asks for the detector's own password (hotspotPassword, on its screen) on home Wi-Fi.
+  // On for a new detector; off here, so that one that's updated doesn't start asking by surprise.
+  bool webLock = false;
   char timezone[48] = "PST8PDT,M3.2.0,M11.1.0";
 
   // MQTT (Home Assistant)

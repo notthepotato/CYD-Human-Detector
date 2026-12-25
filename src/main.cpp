@@ -34,6 +34,7 @@
 #include "screen.h"
 #include "settings.h"
 #include "storage.h"
+#include "update_signature.h"
 #include "touch.h"
 #include "tracker.h"
 #include "ui.h"
@@ -145,7 +146,7 @@ void applySettings() {
   }
   if (a.wifiMode != b.wifiMode || strcmp(a.wifiSsid, b.wifiSsid) || strcmp(a.wifiPassword, b.wifiPassword) ||
       strcmp(a.hotspotPassword, b.hotspotPassword) || strcmp(a.hostname, b.hostname) ||
-      strcmp(a.webPassword, b.webPassword) || strcmp(a.timezone, b.timezone)) {
+      strcmp(a.webPassword, b.webPassword) || a.webLock != b.webLock || strcmp(a.timezone, b.timezone)) {
     net::configure(b);
   }
   mqtt_link::configure(b);
@@ -180,6 +181,7 @@ void factoryReset() {
   gPrefs.remove("cfghash");
   gPrefs.remove("sdskip");
   gSettings = Settings();
+  gSettings.webLock = true;  // like a new one
   makeHotspotPassword(gSettings.hotspotPassword, randomWord);
   saveSettings();
   restartNow("Settings reset");
@@ -191,7 +193,7 @@ void installFromSd() {
   snprintf(line, sizeof(line), "Version %s from the SD card", gSdUpdate.info.version);
   showMessage("Installing update", line, "Don't unplug it", 0);
   ota::UpdateSink sink;
-  FirmwareStream fs(sink);
+  FirmwareStream fs(sink, updateSignatureCheck());
   struct Ctx {
     FirmwareStream* fs;
     const char* line;
@@ -661,10 +663,25 @@ void wifiQrText(char* out, size_t len, const char* ssid, const char* password) {
   snprintf(out, len, "WIFI:T:WPA;S:%s;P:%s;;", s, p);
 }
 
+// The password as it is, without anything an address would need escaped? Ours always are.
+bool urlSafe(const char* s) {
+  for (; *s; s++) {
+    if (!isalnum((unsigned char)*s)) return false;
+  }
+  return true;
+}
+
 void updateQr(const net::Info& info) {
-  if (!info.hotspotOn) return;
+  const bool home = info.state == net::State::Connected;
+  if (!info.hotspotOn && !home) return;
   char text[96];
-  wifiQrText(text, sizeof(text), info.hotspotName, gSettings.hotspotPassword);
+  if (!home) {
+    wifiQrText(text, sizeof(text), info.hotspotName, gSettings.hotspotPassword);
+  } else if (gSettings.webLock && !gSettings.webPassword[0] && urlSafe(gSettings.hotspotPassword)) {
+    snprintf(text, sizeof(text), "http://%s/?key=%s", info.ip, gSettings.hotspotPassword);  // opens it without typing
+  } else {
+    snprintf(text, sizeof(text), "http://%s/", info.ip);
+  }
   if (!strcmp(text, gQrFor)) return;
   snprintf(gQrFor, sizeof(gQrFor), "%s", text);
   gQrTarget = gQr;
@@ -731,6 +748,7 @@ void fillStatus(ui::Status& st, uint32_t now) {
     snprintf(st.ipAddress, sizeof(st.ipAddress), "%s", w.hotspotIp);
   }
   st.hotspotOn = w.hotspotOn;
+  st.onHomeWifi = w.state == net::State::Connected;
   snprintf(st.hotspotName, sizeof(st.hotspotName), "%s", w.hotspotName);
   snprintf(st.hotspotPassword, sizeof(st.hotspotPassword), "%s", gSettings.hotspotPassword);
   st.qr = gQrSize ? gQr : nullptr;
@@ -879,6 +897,7 @@ void setup() {
     migrateOldPrefs();
   }
   bool changed = !saved.length() || updated;
+  if (!saved.length()) gSettings.webLock = true;  // a new detector: the web app asks for the password on the screen
   if (!gSettings.hotspotPassword[0]) {
     makeHotspotPassword(gSettings.hotspotPassword, randomWord);
     changed = true;

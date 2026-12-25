@@ -5,7 +5,7 @@
 //   python3 tools/device_sim/build.py && /tmp/device_sim 8080     then http://localhost:8080
 //
 // Commands on stdin, for tests: "stations N" (phones on the hotspot), "home up|down", "radar on|off", "ap" (prints how
-// often the hotspot went off), "settings", "quit".
+// often the hotspot went off), "password" (the one on its screen), "settings", "quit".
 #include <pthread.h>
 #include <signal.h>
 #include <time.h>
@@ -281,6 +281,7 @@ int main(int argc, char** argv) {
       if (command == "home down") WiFi.reachable = false;
       if (command == "home up") WiFi.reachable = true;
       if (command == "ap") printf("ap on=%d stops=%d autoreconnect=%d\n", WiFi.ap, WiFi.apStops, WiFi.autoReconnect);
+      if (command == "password") printf("password %s\n", s.hotspotPassword);
       if (command == "settings") {
         static char text[8192];
         formatSettings(s, kFormatSecrets, text, sizeof text);

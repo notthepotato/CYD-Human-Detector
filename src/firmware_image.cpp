@@ -79,6 +79,31 @@ void FirmwareStream::fail(const char* message) {
   snprintf(message_, sizeof(message_), "%s", message);
 }
 
+bool FirmwareStream::install(const uint8_t* data, size_t len) {
+  if (!len) return true;
+  if (signature_) signature_->add(data, len);
+  if (sink_.write(data, len)) return true;
+  char why[64];
+  snprintf(why, sizeof(why), "Writing failed: %s", sink_.error());
+  fail(why);
+  return false;
+}
+
+bool FirmwareStream::body(const uint8_t* data, size_t len) {
+  if (len >= sizeof(end_)) {
+    if (!install(end_, endLen_) || !install(data, len - sizeof(end_))) return false;
+    memcpy(end_, data + len - sizeof(end_), sizeof(end_));
+    endLen_ = sizeof(end_);
+    return true;
+  }
+  size_t out = endLen_ + len > sizeof(end_) ? endLen_ + len - sizeof(end_) : 0;
+  if (!install(end_, out)) return false;
+  memmove(end_, end_ + out, endLen_ - out);
+  memcpy(end_ + endLen_ - out, data, len);
+  endLen_ += len - out;
+  return true;
+}
+
 bool FirmwareStream::write(const uint8_t* data, size_t len) {
   while (len > 0) {
     switch (phase_) {
@@ -133,22 +158,13 @@ bool FirmwareStream::write(const uint8_t* data, size_t len) {
           return false;
         }
         phase_ = Phase::Body;
-        if (!sink_.write(header_, headerLen_)) {
-          char why[64];
-          snprintf(why, sizeof(why), "Writing failed: %s", sink_.error());
-          fail(why);
-          return false;
-        }
+        if (signature_) signature_->begin();
+        if (!body(header_, headerLen_)) return false;
         break;
       }
 
       case Phase::Body:
-        if (!sink_.write(data, len)) {
-          char why[64];
-          snprintf(why, sizeof(why), "Writing failed: %s", sink_.error());
-          fail(why);
-          return false;
-        }
+        if (!body(data, len)) return false;
         received_ += len;
         len = 0;
         break;
@@ -161,6 +177,13 @@ bool FirmwareStream::finish() {
   if (phase_ == Phase::Failed) return false;
   if (phase_ != Phase::Body) {
     fail(imageCheckMessage(ImageCheck::TooSmall));
+    return false;
+  }
+  const FirmwareSignature* s = reinterpret_cast<const FirmwareSignature*>(end_);
+  const bool isSigned = endLen_ == sizeof(end_) && !memcmp(s->magic, kSignatureMagic, sizeof(kSignatureMagic));
+  if (!isSigned && !install(end_, endLen_)) return false;
+  if (signature_ && !(isSigned && signature_->valid(s->value))) {
+    fail(isSigned ? "This update's signature is wrong" : "This update isn't signed by the maker");
     return false;
   }
   if (!sink_.end()) {

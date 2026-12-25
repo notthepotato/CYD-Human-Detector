@@ -36,9 +36,9 @@ The detector uses radar to show where people are in front of it: up to 3 at once
 2. Open **Join from your phone** and point your phone's camera at the code.
 3. The app opens by itself. If it doesn't, open `http://192.168.4.1` in the browser.
 
-To use it over your home Wi-Fi instead, open the app's **Wi-Fi** tab, tap **Find networks**, pick yours and type its password. After that it's at `http://humandetector.local`.
+To use it over your home Wi-Fi instead, open the app's **Wi-Fi** tab, tap **Find networks**, pick yours and type its password. After that, connect your phone to your home Wi-Fi, then on the detector tap gear › **Wi-Fi** › **Open on your phone** and scan the code. Without the code, it's at `http://humandetector.local`, and asks for the password on the detector's screen.
 
-**Set a password for the app** if other people use your Wi-Fi: Settings › Network › Web app password.
+**Prefer your own password?** In the app: Settings › Network › Your own password.
 
 ## Common changes
 
@@ -61,7 +61,8 @@ To use it over your home Wi-Fi instead, open the app's **Wi-Fi** tab, tap **Find
 | Taps land in the wrong place | Hold the **BOOT** button for 3 seconds, then tap the crosses again |
 | Colors look like a photo negative | Press **BOOT** briefly on the radar screen |
 | It says **Power dipped** | Use a better cable and a stronger supply |
-| The phone can't find it | Use the address shown at the top right of the detector's screen |
+| The phone can't find it | Gear › Wi-Fi › **Open on your phone**, and scan the code. The phone must be on the same Wi-Fi. |
+| The app asks for a password | It's on the detector's screen: gear › Wi-Fi › **Open on your phone**. Your own one, if you set one. |
 | Start over | Gear › System › **Reset all settings** |
 
 ## Updating

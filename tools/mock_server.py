@@ -27,7 +27,7 @@ SETTINGS = {
     "beep_hz": "2600", "volume": "high", "led": "alert", "led_color": "red", "led_brightness": "100",
     "led_invert": "off", "log": "on", "debug_log": "off", "quiet_hours": "off", "quiet_from": "22:00", "quiet_to": "07:00", "brightness": "100", "dim_after": "0", "dim_brightness": "10",
     "theme": "green", "trails": "on", "rotation": "1", "invert_colors": "off", "wifi": "hotspot",
-    "wifi_ssid": "", "hostname": "humandetector", "timezone": "pacific", "mqtt": "off", "mqtt_host": "", "mqtt_port": "1883", "mqtt_user": "", "battery": "on",
+    "wifi_ssid": "", "hostname": "humandetector", "timezone": "pacific", "web_lock": "off", "mqtt": "off", "mqtt_host": "", "mqtt_port": "1883", "mqtt_user": "", "battery": "on",
     "battery_type": "lipo", "battery_full": "8.4", "battery_empty": "6.6", "battery_divider": "11", "battery_cells": "auto", "battery_offset": "0", "zone1": "ignore, 120, 180, 220, 280", "zone2": "off",
     "zone3": "off", "zone4": "off",
 }

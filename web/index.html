@@ -162,7 +162,7 @@ function toast(t,bad){const e=$("#toast");e.textContent=t;e.className="toast on"
 async function api(path,form){
   const opt=form?{method:"POST",headers:{"X-Detector":"1"},body:new URLSearchParams(form)}:{};
   const stop=new AbortController(),timer=setTimeout(()=>stop.abort(),8000);opt.signal=stop.signal;  // it may have restarted or gone out of reach
-  let r,j={};try{r=await fetch(path,opt);try{j=await r.json()}catch(e){}}finally{clearTimeout(timer)}
+  let r,j={};try{r=await fetch(path,opt);if(r.status==401)location.reload();try{j=await r.json()}catch(e){}}finally{clearTimeout(timer)}
   if(!r.ok&&!j.errors&&!j.error)j.error="The detector said "+r.status;
   j.httpOk=r.ok;return j}
 function distCm(v){const m=/^([\d.]+)\s*(ft|m|cm)/.exec(v||"");if(!m)return 0;const n=+m[1];return Math.round(m[2]=="ft"?n*FT:m[2]=="m"?n*100:n)}
@@ -259,7 +259,7 @@ setInterval(()=>{const t=performance.now();if(document.hidden||t-Math.max(live?l
   const pill=$("#pill");pill.textContent="NO LINK";pill.className="pill off";
   $("#sNear").textContent=$("#sPeople").textContent=$("#sHere").textContent="–";$("#sub").textContent="Reconnecting…";
   connectLive()},1000);
-function connectLive(){esAt=performance.now();try{es&&es.close();es=new EventSource("/events");es.onmessage=e=>{try{onLive(JSON.parse(e.data))}catch(x){}};es.onerror=()=>{$("#sub").textContent="Reconnecting…"};es.onopen=()=>refreshStatus()}catch(e){}}
+function connectLive(){esAt=performance.now();try{es&&es.close();es=new EventSource("/events");es.onmessage=e=>{try{onLive(JSON.parse(e.data))}catch(x){}};es.onerror=()=>{$("#sub").textContent="Reconnecting…";if(es.readyState==2)refreshStatus()};es.onopen=()=>refreshStatus()}catch(e){}}
 
 // ---------------------------------------------------------------- settings form
 const DIM=[[0,"Never"],[15,"15 s"],[30,"30 s"],[60,"1 min"],[120,"2 min"],[300,"5 min"],[600,"10 min"],[1800,"30 min"]];
@@ -316,7 +316,8 @@ const FORM=[
  ["Network",[
   ["hostname","Name on the network","text","http://NAME.local"],
   ["timezone","Time zone","tz","For the times in the log"],
-  ["web_password","Web app password","pw","User name admin. Empty: no password"]]],
+  ["web_lock","Ask for a password","bool","The one on the detector's screen. Not needed over its hotspot"],
+  ["web_password","Your own password","pw","Instead of the one on its screen. Empty: none of your own"]]],
  ["Home Assistant (MQTT)",[
   ["mqtt","Report to an MQTT broker","bool","Someone here, how many people, and how near. Needs home Wi-Fi"],
   ["mqtt_host","Broker address","text","Like homeassistant.local or 192.168.1.20",48],
@@ -445,16 +446,19 @@ $("#nets").onclick=e=>{const n=e.target.closest(".net");if(!n)return;
   const other=n.dataset.other!=null;joinSsid=other?"":n.dataset.ssid;$("#joinName").innerHTML=other?"Join a network that hides its name":`Join <b>${esc(joinSsid)}</b>`;
   $("#join").style.display="";$("#joinOther").style.display=other?"":"none";$("#joinMsg").textContent="";$("#joinSsid").value=$("#joinPw").value="";$(other?"#joinSsid":"#joinPw").focus()};
 $("#joinCancel").onclick=()=>$("#join").style.display="none";
+const TZ={"America/New_York":"eastern","America/Detroit":"eastern","America/Toronto":"eastern","America/Kentucky/Louisville":"eastern","America/Indiana/Indianapolis":"eastern","America/Chicago":"central","America/Winnipeg":"central","America/Denver":"mountain","America/Boise":"mountain","America/Edmonton":"mountain","America/Phoenix":"arizona","America/Los_Angeles":"pacific","America/Vancouver":"pacific","America/Anchorage":"alaska","Pacific/Honolulu":"hawaii","America/Halifax":"atlantic","Europe/London":"uk","Europe/Paris":"central-europe","Europe/Berlin":"central-europe","Europe/Madrid":"central-europe","Europe/Rome":"central-europe","Europe/Amsterdam":"central-europe","Europe/Brussels":"central-europe","Europe/Vienna":"central-europe","Europe/Zurich":"central-europe","Europe/Stockholm":"central-europe","Europe/Oslo":"central-europe","Europe/Copenhagen":"central-europe","Europe/Prague":"central-europe","Europe/Warsaw":"central-europe","Asia/Kolkata":"india","Asia/Calcutta":"india","Asia/Tokyo":"japan","Australia/Sydney":"australia-east","Australia/Melbourne":"australia-east","Australia/Hobart":"australia-east"};
 $("#joinGo").onclick=async()=>{
   const msg=$("#joinMsg");if($("#joinOther").style.display!="none")joinSsid=$("#joinSsid").value.trim();
   if(!joinSsid){msg.innerHTML=`<span class="err">Type the network's name</span>`;return}
+  // Still on the time zone it came with? Take the phone's.
+  const zone=TZ[Intl.DateTimeFormat().resolvedOptions().timeZone];if(S.timezone=="pacific"&&zone&&zone!="pacific")api("/api/settings",{timezone:zone}).then(reloadSettings).catch(()=>{});
   const r=await api("/api/wifi",{ssid:joinSsid,password:$("#joinPw").value}).catch(()=>({error:"No connection"}));
   if(!r.ok){msg.innerHTML=`<span class="err">${esc(r.error||"Didn't work")}</span>`;return}
   $("#join").style.display="none";msg.innerHTML=`<span class="muted">Joining ${esc(joinSsid)}… (the hotspot may drop for a moment)</span>`;
   const t0=Date.now();
   while(Date.now()-t0<60000){await new Promise(r=>setTimeout(r,2000));
     const w=await api("/api/wifi").catch(()=>null);if(!w||!w.state)continue;
-    if(w.state=="connected"){msg.innerHTML=`<span class="ok">Connected!</span> On your home Wi-Fi, open <a href="http://${esc(w.host)}.local/">http://${esc(w.host)}.local</a> or <a href="http://${esc(w.ip)}/">http://${esc(w.ip)}</a>. The hotspot turns off in a couple of minutes.`;refreshStatus();return}
+    if(w.state=="connected"){msg.innerHTML=`<span class="ok">Connected!</span> On your home Wi-Fi, open <a href="http://${esc(w.host)}.local/">http://${esc(w.host)}.local</a> or <a href="http://${esc(w.ip)}/">http://${esc(w.ip)}</a>. Or scan the code on its screen: the gear, Wi-Fi, <b>Open on your phone</b>. The hotspot turns off in a couple of minutes.`;refreshStatus();return}
     if(w.state=="failed"){msg.innerHTML=`<span class="err">Couldn't join ${esc(joinSsid)}.</span> Check the password and try again.`;refreshStatus();return}}
   msg.innerHTML=`<span class="warn">Still trying.</span> If your phone left the hotspot, the detector's screen shows how it went.`};
 

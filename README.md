@@ -205,9 +205,11 @@ Wi-Fi is **off** until you turn it on. **Settings › Wi-Fi › Wi-Fi**:
 
 The web app: **Live** (the radar, people, nearest distance, visits; it says **NO LINK** when it can't hear the detector, and reconnects by itself), **Settings** (everything on the screen and a few extras: the name on the network, time zone, a web app password), **Zones**, **Wi-Fi**, **Update** and **Log** (recent visits, download `log.csv` and your settings, restart, reset). It works with no internet, from any phone or computer browser.
 
-On home Wi-Fi the detector sets its clock from the internet, so the log and the visit list show real times (set your time zone in the web app's Settings › Network; Pacific by default).
+On home Wi-Fi the detector sets its clock from the internet, so the log and the visit list show real times (joining home Wi-Fi from your phone sets the time zone too; to change it: the web app's Settings › Network).
 
-**Web app password:** none by default: anyone on your Wi-Fi (or with the hotspot password) can open it. Set one in Settings › Network; the browser then asks for it (user name **admin**). The web app only opens by the detector's address or its own name (`http://<name>.local`, or with your router's `.lan`, `.home` and the like), so that other web sites can't reach it through your browser.
+**Password:** on home Wi-Fi, a new detector asks for the password on its own screen (the hotspot's). Easiest: tap **Settings › Wi-Fi › Open on your phone** and scan the code, which opens the web app without typing. The browser then stays logged in. After 5 wrong tries it waits 30 seconds. In Settings › Network you can use a password of your own instead, or turn it off. (Scripts can log in with user name **admin**.) A detector that was set up before version 2.13 doesn't ask until you turn on **Ask for a password**.
+
+The web app only opens by the detector's address or its own name (`http://<name>.local`, or with your router's `.lan`, `.home` and the like), so that other web sites can't reach it through your browser.
 
 ## Home Assistant
 
@@ -280,6 +282,7 @@ It divides the voltage by 11, so 30 V becomes 2.7 V, safe for the ESP32. Then **
 | `src/mqtt.cpp`, `src/mqtt_link.cpp` | Home Assistant: the MQTT messages (unit-tested), and the task that keeps the connection |
 | `src/freeze_guard.cpp` | Restarts the board if the main loop stops for 45 s, and remembers why it last started |
 | `src/firmware_image.cpp`, `src/ota.cpp`, `src/firmware_tag.cpp` | Checking and installing firmware files; the tag every build carries; rollback |
+| `src/update_signature.cpp`, `tools/sign_update.py` | Signed updates, off until there's a key: [docs/SIGNING.md](docs/SIGNING.md) |
 | `src/storage.cpp`, `src/touch.cpp`, `src/outputs.cpp`, `src/radar.cpp` | SD card, touch panel, LED/speaker/battery, radar serial link |
 | `tools/device_sim/` | Runs the firmware's own `src/net.cpp` and web server on a computer, with a pretend radio, for the tests below |
 | `windows-flasher/` | `Heartbeat-Flasher.exe`: gets the newest firmware from GitHub and installs it over USB (tested on Windows with emulated boards) |

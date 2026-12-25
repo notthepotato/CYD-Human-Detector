@@ -287,6 +287,27 @@ int main(int argc, char** argv) {
     s.status.qrSize = qrSize;
     s.ui.openPage(ui::Ui::Page::WifiQr);
     s.shot("wifi-qr");
+    s.settings.wifiMode = WifiMode::Home;
+    s.settings.webLock = true;
+    snprintf(s.settings.wifiSsid, sizeof(s.settings.wifiSsid), "Home");
+    s.status.hotspotOn = false;
+    s.status.onHomeWifi = true;
+    snprintf(s.status.wifiLine, sizeof(s.status.wifiLine), "On Home");
+    snprintf(s.status.webAddress, sizeof(s.status.webAddress), "humandetector.local");
+    snprintf(s.status.ipAddress, sizeof(s.status.ipAddress), "192.168.1.57");
+    s.ui.openPage(ui::Ui::Page::Wifi);
+    s.shot("settings-wifi-home");
+    int webSize = 0;
+    std::vector<uint8_t> web = loadQr((gOut + "/qr-web.txt").c_str(), webSize);
+    s.status.qr = web.data();
+    s.status.qrSize = webSize;
+    s.ui.openPage(ui::Ui::Page::WifiQr);
+    s.shot("web-qr");
+    s.settings.wifiMode = WifiMode::Hotspot;
+    s.settings.webLock = false;
+    s.settings.wifiSsid[0] = '\0';
+    s.status.hotspotOn = true;
+    s.status.onHomeWifi = false;
 
     s.settings.battery = true;
     s.status.batteryReading = true;

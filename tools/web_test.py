@@ -72,7 +72,7 @@ def main():
             browser = pw.chromium.launch(executable_path=chrome if os.path.exists(chrome) else None,
                                          args=["--no-sandbox"])
             ctx = browser.new_context(viewport={"width": 390, "height": 844}, device_scale_factor=2, is_mobile=True,
-                                      has_touch=True)
+                                      has_touch=True, timezone_id="America/New_York")
             page = ctx.new_page()
             # 400s are the board refusing bad input, which the test does on purpose
             page.on("console", lambda m: m.type == "error" and "status of 400" not in m.text and
@@ -186,6 +186,7 @@ def main():
             page.fill("#joinPw", "secret123")
             page.click("#joinGo")
             page.wait_for_selector("#joinMsg .ok", timeout=15000)
+            wait_setting("timezone", lambda v: v == "eastern")  # the phone's
             shot(page, "wifi", 900)
 
             # The detector goes silent without closing its connections (out of range, power pulled).
@@ -217,6 +218,33 @@ def main():
             page.click("nav button[data-s=log]")
             time.sleep(0.4)
             assert "here now" in page.text_content("#visits")
+
+            if DEVICE:  # one at home that asks for its password
+                ctx.close()
+                server.terminate()
+                server.wait()
+                server = subprocess.Popen(["/tmp/device_sim", "wifi=home", "wifi_ssid=Home", "wifi_password=secret123", "web_lock=on",
+                                           "hotspot_password=k7mvq2xa"], stdin=subprocess.PIPE, stderr=open("/tmp/device_sim.log", "w"))
+                time.sleep(3)
+                ctx = browser.new_context(viewport={"width": 390, "height": 844}, device_scale_factor=2, is_mobile=True, has_touch=True)
+                page = ctx.new_page()
+                page.on("pageerror", lambda e: problems.append("login: script error: " + str(e)))
+                page.goto(BASE)
+                shot(page, "login", 560)
+                page.fill("#p", "wrong")
+                page.click("button")
+                assert "not it" in page.text_content("form"), page.text_content("form")
+                page.fill("#p", "k7mvq2xa")
+                page.click("button")
+                page.wait_for_function("document.querySelector('#sub').textContent.includes('v2.')", timeout=8000)
+                page.wait_for_function("['PERSON','2 HERE','CLEAR'].includes(document.querySelector('#pill').textContent)", timeout=8000)
+                other = browser.new_context().new_page()  # the code on the screen
+                other.goto(BASE + "/?key=k7mvq2xa")
+                other.wait_for_function("document.querySelector('#sub').textContent.includes('v2.')", timeout=8000)
+                assert "key=" not in other.url, other.url
+                # The password changes: the open page notices and asks for the new one.
+                page.evaluate("api('/api/settings',{web_password:'new-one-1'})")
+                page.wait_for_selector("#p", timeout=9000)
             browser.close()
     finally:
         server.terminate()
