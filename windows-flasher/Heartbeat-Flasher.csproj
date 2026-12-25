@@ -8,7 +8,7 @@
     <AssemblyName>Heartbeat-Flasher</AssemblyName>
     <RootNamespace>HeartbeatFlasher</RootNamespace>
     <LangVersion>latest</LangVersion>
-    <Version>1.4.0</Version>
+    <Version>1.5.0</Version>
     <Product>Heartbeat Sensor Flasher</Product>
     <AssemblyTitle>Heartbeat Sensor Flasher</AssemblyTitle>
     <Company>notthepotato</Company>

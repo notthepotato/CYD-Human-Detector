@@ -32,6 +32,7 @@ namespace HeartbeatFlasher
         /// <summary>
         /// The same without the window:
         ///   Heartbeat-Flasher.exe --port COM5 [--fresh] [--log FILE]
+        ///   Heartbeat-Flasher.exe --port COM5 --check           (asks the sensor how it's doing; 0 if all is fine)
         ///   Heartbeat-Flasher.exe --port COM5 --erase-only      (wipes the board, installs nothing)
         ///       [--battery leave|none|pack|cell|custom:FULL,EMPTY,R1,R2]   (volts, volts, kOhm, kOhm)
         /// For the tests: --emulated (see Flasher.cs), --folder (where downloads are kept).
@@ -39,7 +40,7 @@ namespace HeartbeatFlasher
         static int Automatic(Queue<string> left)
         {
             string log = null, port = null;
-            bool erase = false, eraseOnly = false;
+            bool erase = false, eraseOnly = false, check = false;
             var battery = Battery.Leave;
             var flasher = new Flasher();
             Action<string> say = line => { if (log != null) lock (flasher) File.AppendAllText(log, line + "\r\n"); };
@@ -51,6 +52,7 @@ namespace HeartbeatFlasher
                         case "--port": port = left.Dequeue(); break;
                         case "--fresh": erase = true; break;
                         case "--erase-only": eraseOnly = true; break;
+                        case "--check": check = true; break;
                         case "--battery": battery = Battery.Parse(left.Dequeue()); break;
                         case "--log": log = left.Dequeue(); break;
                         case "--emulated": flasher.Emulated = true; break;
@@ -61,6 +63,12 @@ namespace HeartbeatFlasher
                     string.Join(", ", Board.List(out string missing)) + (missing == null ? "" : ", and no driver for a " + missing));
                 flasher.Log = say;
                 if (eraseOnly) { flasher.Erase(port); say("erased"); return 0; }
+                if (check)
+                {
+                    var found = new Checker { Emulated = flasher.Emulated, Log = say }.Check(port, null);
+                    say(found.Text);
+                    return found.Good ? 0 : 1;
+                }
                 var firmware = Firmware.Newest(null);
                 say("firmware " + firmware.Version + ", built " + firmware.Built + (firmware.Offline ? ", from an earlier download" : ""));
                 flasher.Install(firmware, port, !erase, battery);

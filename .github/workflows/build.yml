@@ -119,6 +119,7 @@ jobs:
           curl -sSfL -o qemu.tar.xz https://github.com/espressif/qemu/releases/download/esp-develop-9.2.2-20250817/qemu-xtensa-softmmu-esp_develop_9.2.2_20250817-x86_64-w64-mingw32.tar.xz
           mkdir qemu && 7z x -so qemu.tar.xz | 7z x -si -ttar -oqemu > /dev/null
           python windows-flasher/test_flasher.py windows-flasher/out/Heartbeat-Flasher.exe "$(find qemu -name qemu-system-xtensa.exe | head -1)" test-out
+          python windows-flasher/test_check.py windows-flasher/out/Heartbeat-Flasher.exe "$(find qemu -name qemu-system-xtensa.exe | head -1)" prebuilt/cyd-human-detector-full.bin test-out
       - uses: actions/upload-artifact@v4
         if: always()
         with:

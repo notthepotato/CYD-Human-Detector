@@ -28,6 +28,7 @@ namespace HeartbeatFlasher
         readonly TextBox full = Box("8.4", "The whole battery's voltage, fully charged"), empty = Box("6.6", "Its voltage when it should be charged again"),
             r1 = Box("22", "The resistor from battery + to IO35, in kiloohms"), r2 = Box("10", "The resistor from IO35 to GND, in kiloohms");
         readonly PlainButton install = new PlainButton { Text = "Install", Size = new Size(150, 42) };
+        readonly PlainButton check = new PlainButton { Text = "Check my sensor", Size = new Size(170, 42) };
         readonly PlainButton wipe = new PlainButton { Text = "Erase the board", Size = new Size(150, 34), Margin = new Padding(3, 3, 3, 3) };
         readonly Label wipeNote = Note();
         readonly Bar bar = new Bar { Dock = DockStyle.Fill, Height = 14, Visible = false, Margin = new Padding(3, 4, 3, 4) };
@@ -60,7 +61,10 @@ namespace HeartbeatFlasher
             var top = new Label { Text = "Heartbeat Sensor Flasher", Dock = DockStyle.Top, Height = 58, BackColor = Header, ForeColor = Color.White, Font = new Font("Segoe UI Semibold", 15f), TextAlign = ContentAlignment.MiddleLeft, Padding = new Padding(20, 0, 0, 0) };
             var grid = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, Padding = new Padding(20, 4, 20, 12) };
             grid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-            install.Margin = new Padding(3, 14, 3, 8);
+            install.Margin = check.Margin = new Padding(3, 14, 3, 8);
+            var buttons = new FlowLayoutPanel { AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, Margin = new Padding(0) };
+            buttons.Controls.Add(install);
+            buttons.Controls.Add(check);
             // Next to each other: the button, and what it's for
             var last = new TableLayoutPanel { ColumnCount = 2, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, Dock = DockStyle.Fill, Margin = new Padding(0) };
             last.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
@@ -70,7 +74,7 @@ namespace HeartbeatFlasher
             last.Controls.Add(wipeNote, 1, 0);
             var rows = new Control[] { Heading("1.  Plug the sensor into this PC with a USB cable"), boards, boardNote, driver,
                 Heading("2.  Firmware"), firmwareNote, retry, update, fresh,
-                Heading("3.  Battery"), batteries, custom, batteryNote, install, bar, status,
+                Heading("3.  Battery"), batteries, custom, batteryNote, buttons, bar, status,
                 Heading("4.  If something breaks"), last, details, log };
             foreach (var c in rows)
             {
@@ -106,6 +110,7 @@ namespace HeartbeatFlasher
             retry.LinkClicked += (s, e) => GetFirmware();
             driver.LinkClicked += (s, e) => { if (missingDriver != null) Process.Start(Board.DriverPage(missingDriver)); };
             details.LinkClicked += (s, e) => ShowDetails(!log.Visible);
+            check.Click += (s, e) => Check();
             wipe.Click += (s, e) => Wipe();
             foreach (var list in new[] { boards, batteries }) list.DropDownClosed += (s, e) => BeginInvoke(new Action(CatchUp));
             watch.Tick += (s, e) => FindBoards();
@@ -240,6 +245,9 @@ namespace HeartbeatFlasher
             install.Enabled = !busy && firmware != null && board != null && battery.Problem == null;
             install.BackColor = install.Enabled ? theme.Button : theme.ButtonOff;
             install.ForeColor = install.Enabled ? Color.White : theme.ButtonOffText;
+            check.Enabled = !busy && board != null;
+            check.BackColor = theme.ButtonOff;
+            check.ForeColor = check.Enabled ? theme.Text : theme.ButtonOffText;
             wipe.Enabled = !busy && board != null;
             wipe.BackColor = theme.ButtonOff;
             wipe.ForeColor = wipe.Enabled ? theme.Bad : theme.ButtonOffText;
@@ -268,24 +276,51 @@ namespace HeartbeatFlasher
             Work(flasher => flasher.Erase(board.Port), Wiped);
         }
 
-        void Work(Action<Flasher> job, Action done)
+        void Check()
+        {
+            var board = (Board)boards.SelectedItem;
+            var checker = new Checker
+            {
+                Emulated = emulated,
+                Log = line => BeginInvoke(new Action(() => AddLog(line))),
+                Progress = (what, percent) => BeginInvoke(new Action(() => { if (busy) ShowProgress(what, percent); })),
+            };
+            string newest = firmware?.Version;
+            Start();
+            InBackground(() => checker.Check(board.Port, newest), Checked, Failed);
+        }
+
+        void Checked(Health found)
+        {
+            busy = bar.Visible = false;
+            Say(status, found.Text, found.Good ? Tone.Good : Tone.Bad);
+        }
+
+        void Start()
         {
             busy = true;
             Say(status, "");
             bar.Visible = true;
             UpdateControls();
+        }
+
+        void Failed(Exception e)
+        {
+            busy = bar.Visible = false;
+            AddLog(e.ToString());
+            Say(status, e is Problem ? e.Message : "It didn't work: " + e.Message, Tone.Bad);
+        }
+
+        void Work(Action<Flasher> job, Action done)
+        {
+            Start();
             var flasher = new Flasher
             {
                 Emulated = emulated,
                 Log = line => BeginInvoke(new Action(() => AddLog(line))),
                 Progress = (what, percent) => BeginInvoke(new Action(() => { if (busy) ShowProgress(what, percent); })),
             };
-            InBackground(() => { job(flasher); return true; }, ok => done(), e =>
-            {
-                busy = bar.Visible = false;
-                AddLog(e.ToString());
-                Say(status, e is Problem ? e.Message : "It didn't work: " + e.Message, Tone.Bad);
-            });
+            InBackground(() => { job(flasher); return true; }, ok => done(), Failed);
         }
 
         void ShowProgress(string what, int percent)
@@ -297,7 +332,7 @@ namespace HeartbeatFlasher
         void Finished(Firmware f, bool kept = true)
         {
             busy = bar.Visible = false;
-            Say(status, "Done. Version " + f.Version + " is on the sensor, and it's starting now." + (kept ? "" : " It's like new: follow the steps on its screen."), Tone.Good);
+            Say(status, "Done. Version " + f.Version + " is on the sensor, and it's starting now." + (kept ? "" : " It's like new: follow the steps on its screen.") + " Click Check my sensor to see if the radar answers.", Tone.Good);
         }
 
         void Wiped()
@@ -339,6 +374,8 @@ namespace HeartbeatFlasher
                 ["7-one-cell"] = w => { w.ShowFirmware(f); w.ShowBoards(board, null); w.batteries.SelectedItem = Battery.Cell; },
                 ["8-custom"] = w => { w.ShowFirmware(f); w.ShowBoards(board, null); w.batteries.SelectedIndex = 4; },
                 ["9-custom-unsafe"] = w => { w.ShowFirmware(f); w.ShowBoards(board, null); w.batteries.SelectedIndex = 4; w.full.Text = "25.2"; w.Say(w.status, ""); },
+                ["15-checked"] = w => { w.ShowFirmware(f); w.ShowBoards(board, null); w.Checked(Checker.Example(true, f.Version)); },
+                ["16-no-radar"] = w => { w.ShowFirmware(f); w.ShowBoards(board, null); w.Checked(Checker.Example(false, f.Version)); },
                 ["14-fresh"] = w => { w.ShowFirmware(f); w.ShowBoards(board, null); w.fresh.Checked = true; w.Finished(f, false); },
                 ["10-erased"] = w => { w.ShowFirmware(f); w.ShowBoards(board, null); w.Wiped(); },
                 ["11-details"] = w => { w.ShowFirmware(f); w.ShowBoards(board, null); w.Finished(f); w.ShowDetails(true); w.AddLog("esptool finished with code 0"); },
