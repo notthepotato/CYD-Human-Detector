@@ -7,7 +7,7 @@ From a bag of parts to a working detector. About an hour, with a little solderin
 | Part | How many | Notes |
 |---|---|---|
 | **ESP32-2432S028R** "Cheap Yellow Display" | 1 | 2.8", resistive touch. Not the capacitive (…C) version. |
-| **HLK-LD2450** *or* **Ai-Thinker RD-03D** radar | 1 | To sell it, see the note on the LD2450's FCC listing in [PRODUCT.md](PRODUCT.md) |
+| **HLK-LD2450** *or* **Ai-Thinker RD-03D** radar | 1 | To sell it, the exact version matters: see [radio approval](PRODUCT.md#1-radio-approval-the-big-one) |
 | 1.25 mm 4-pin cable, plug to bare wires | 2 | For **P1** and **CN1** on the CYD |
 | Cable for your radar | 1 | RD-03D: another 1.25 mm 4-pin. LD2450: check the socket on yours; they aren't all sold with a cable. |
 | 5 V supply, 1 A or more | 1 | Regulated, with bare wires or a socket for its plug |

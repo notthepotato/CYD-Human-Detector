@@ -29,6 +29,8 @@ P1, P3 and CN1 are 4-pin and P4 is 2-pin, all 1.25 mm connectors (Molex PicoBlad
 
 256000 baud, 8N1. TX and RX cross over. The signals are 3.3 V, so they connect directly. **Check the labels on your radar:** the pin order isn't the same on every module, and wrong power pins can destroy it. Leave CN1's **3V3** pin open: the radar needs 5 V.
 
+**An HLK-LD2450 connects the same way:** the same four pins, 5 V supply and speed. Its [manual](https://www.elemon.com.ar/images/productos/hojas-de-datos/radar-modulos/hlk-ld2450.pdf) lists them in the order 5V, GND, TX, RX, and asks for a supply that can give over 200 mA.
+
 ## Speaker (P4, "SPEAK"), optional
 
 An 8 Ω speaker across the two pins; for sound, either way round works. The board already has the amplifier, driven by IO26. **Never connect either speaker wire to GND:** both are amplifier outputs.

@@ -11,15 +11,24 @@ The usual cheap route is to build from modules that already have an FCC approval
 | Part | What to check |
 |---|---|
 | **ESP32 module** on the CYD | The metal can should have an FCC ID printed on it. Espressif's ESP-WROOM-32 is [2AC7Z-ESPWROOM32](https://fccid.io/2AC7Z-ESPWROOM32). CYDs come from many makers, so read the ones you'll actually ship. |
-| **HLK-LD2450** radar | There's an FCC listing, [2AD56HLK-LD2450](https://fccid.io/2AD56HLK-LD2450/User-Manual/User-Manual-9190803). Ask Hi-Link for the grant, and whether it's a **modular** approval. |
-| **RD-03D** radar | I found no FCC ID for it. Ask Ai-Thinker before choosing it for a product. The firmware works with either radar. |
+| **HLK-LD2450** radar | FCC ID [2AD56HLK-LD2450](https://fccid.io/2AD56HLK-LD2450), granted April 6, 2026 as a **single modular approval**, for both its 24 GHz radar and its Bluetooth. |
+| **RD-03D** radar | Ai-Thinker has [a certificate for the **Rd-03D_V2**](https://aithinker-static.oss-cn-shenzhen.aliyuncs.com/docs/Public%20Document%20Center/Radar/rd-03/Rd-03D_V2/Certificate/Rd-03D_V2%E7%89%88%E6%A8%A1%E7%BB%84FCC%E8%AF%81%E4%B9%A6.pdf): FCC ID [2ATPO-RA03D](https://fccid.io/2ATPO-RA03D), granted June 29, 2026, also **single modular**. I found nothing for the first RD-03D, so don't assume it's covered. |
+
+**Which radar to sell with:** the LD2450 is the simpler choice today, because the firmware was written from its published protocol. It hasn't been tried with a real one yet. The V2 has no Bluetooth listed on its approval, which leaves one transmitter fewer to check. Its shop listing gives the same 5 V supply, speed and four pins as the first RD-03D, but I couldn't read its data sheet, so try one before buying a batch.
+
+**Buying them:** check that the radars you receive carry the FCC ID. Old stock and copies may not be the approved version.
+
+**Off-the-shelf modules save you the expensive part, not all of it.** You don't have to certify each radio again if you use it exactly as approved. The product you build from them is still yours to test and label.
 
 Even with approved modules, the finished product still needs:
 
 - **Its own emissions test.** The modules' approvals don't cover the rest of the electronics; [the maker of the finished product is responsible for that](https://www.ezurio.com/resources/white-papers/fcc-guidance-on-transmitter-modules).
-- **A check that both may transmit at once.** Each module's grant has conditions on being used next to another transmitter.
+- **A check that they may all transmit at once.** This is the main open question. Both radars' grants, and Espressif's for the ESP-WROOM-32, say the antenna must not be placed or used together with another transmitter unless the FCC's multi-transmitter procedures are followed. Here they sit right next to each other. Ask the test lab what they need for that before you pay for anything else.
+- **8 inches (20 cm) from people.** All three grants have it. The LD2450's also says buyers must get instructions for it, so it's in the [manual](MANUAL.md). It rules out anything worn or carried against the body.
 - **A label** when the modules can't be seen: "Contains Transmitter Module FCC ID: …" for each one ([47 CFR 15.212](https://www.ecfr.gov/current/title-47/chapter-I/subchapter-A/part-15/subpart-C/section-15.212)).
-- **The modules used as approved:** same antenna, and within the grant's power and distance conditions.
+- **The modules used as approved:** same antenna, same power, and following the module maker's own instructions for building it in.
+
+**The LD2450's Bluetooth is on when you buy it** ([Hi-Link's protocol, command 0x00A4](https://make.net.za/wp-content/datasheets/HLK%20LD2450%20Serial%20Communication%20Protocol%20v1.03.pdf)). The detector doesn't use it. It's one more transmitter for the lab to look at, and a way to reach the radar's settings without going through the detector. The radar remembers being told to switch it off. The firmware doesn't do that yet.
 
 Other countries have their own rules (CE in the EU, UKCA in the UK, ISED in Canada).
 

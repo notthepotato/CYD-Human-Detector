@@ -6,7 +6,7 @@ The detector uses radar to show where people are in front of it: up to 3 at once
 
 ## Setting it up
 
-1. **Put it somewhere solid**, about chest height, with the radar side facing the area to watch. Nothing metal in front of it.
+1. **Put it somewhere solid**, about chest height, with the radar side facing the area to watch. Nothing metal in front of it. Keep it at least 8 inches (20 cm) from people while it's on.
 2. **Plug it in** to a 5 V supply rated 1 A or more.
 3. **Tap the four crosses** that show up on the screen. A fingernail or a stylus works best.
 4. **Choose your settings** on the *Quick setup* page, then tap **Done**. Check that **Radar** says OK.
