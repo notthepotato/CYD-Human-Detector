@@ -2,7 +2,7 @@ name: Build and test
 
 # Every push: unit tests (tracker, settings, firmware checks, the touch UI), a check of the web
 # app's script, the firmware build, and a smoke test of that firmware in Espressif's QEMU with a
-# pretend radar. Pushing a tag like v2.0.1 also publishes a release with both .bin files.
+# pretend radar. Pushing a tag like v2.0.1 also publishes a release with both .bin files and Heartbeat-Flasher.exe.
 on:
   push:
   workflow_dispatch:
@@ -146,10 +146,24 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          cp prebuilt/Heartbeat-Flasher.exe dist/
+          url="https://github.com/${GITHUB_REPOSITORY}/blob/${GITHUB_REF_NAME}"
+          cat > notes.md <<EOF
+          **On Windows:** download **Heartbeat-Flasher.exe** below, run it, plug the sensor in and click **Install**. It gets the newest firmware by itself. Windows may warn that it doesn't know the program, because it isn't signed: **More info > Run anyway**.
+
+          **Without it:**
+          - **cyd-human-detector-update.bin** updates a sensor that already works, over Wi-Fi (the web app's Update tab) or from the SD card.
+          - **cyd-human-detector-full.bin** is for the first install over USB, flashed at 0x0: see the [README]($url/README.md#installing-the-firmware).
+
+          This is a pre-release: it's tested in an emulator, but not yet on a real board.
+
+          Free for personal use. Selling it needs permission: see the [license]($url/README.md#license). Other people's work in the firmware: [licenses]($url/docs/THIRD-PARTY-LICENSES.txt).
+          EOF
           # The release may already exist (made by hand): then just replace its files with these.
           if gh release view "${GITHUB_REF_NAME}" > /dev/null 2>&1; then
-            gh release upload "${GITHUB_REF_NAME}" dist/*.bin --clobber
+            gh release upload "${GITHUB_REF_NAME}" dist/*.bin dist/*.exe --clobber
           else
-            gh release create "${GITHUB_REF_NAME}" dist/*.bin --title "Human Detector ${GITHUB_REF_NAME}" \
-              --notes "**Update over Wi-Fi or SD card:** cyd-human-detector-update.bin. **First install, or from version 1.x (USB):** cyd-human-detector-full.bin, flashed at 0x0. See the README."
+            # Drop --prerelease (and the line about it above) once a version has proven itself on real boards.
+            gh release create "${GITHUB_REF_NAME}" dist/Heartbeat-Flasher.exe dist/*.bin --prerelease \
+              --title "Heart beat sensor ${GITHUB_REF_NAME}" --notes-file notes.md
           fi
