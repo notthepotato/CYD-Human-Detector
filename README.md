@@ -314,7 +314,7 @@ python3 tools/mqtt_test.py
 - `tools/qemu_soak.py`: runs the firmware for as long as you like with three restless people, a bad radar cable and settings that keep changing, and watches its memory.
 - `tools/render_screens.py`: renders `docs/images/` from the firmware's drawing code. `tools/draw_schematic.py` draws the wiring schematic, with the pin numbers from `include/pins.h`. `tools/make_fonts.sh` makes the screen's fonts.
 
-**Releasing:** bump `FW_VERSION` in `include/firmware_image.h`, copy the two new `.bin` files into `prebuilt/`, push, then push a tag `v<version>` (or create a release with that tag on GitHub): GitHub Actions tests it, then publishes a pre-release with both `.bin` files and `prebuilt/Heartbeat-Flasher.exe`.
+**Releasing:** bump `FW_VERSION` in `include/firmware_image.h`, copy the two new `.bin` files into `prebuilt/`, and push to `master`: GitHub Actions tests it, then publishes a pre-release `v<version>` with both `.bin` files and `prebuilt/Heartbeat-Flasher.exe`. A new flasher on its own goes into the newest release.
 
 ## Selling it
 

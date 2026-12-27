@@ -2,7 +2,8 @@ name: Build and test
 
 # Every push: unit tests (tracker, settings, firmware checks, the touch UI), a check of the web
 # app's script, the firmware build, and a smoke test of that firmware in Espressif's QEMU with a
-# pretend radar. Pushing a tag like v2.0.1 also publishes a release with both .bin files and Heartbeat-Flasher.exe.
+# pretend radar. On master, a new FW_VERSION also publishes a release with both .bin files
+# and Heartbeat-Flasher.exe.
 on:
   push:
   workflow_dispatch:
@@ -136,22 +137,43 @@ jobs:
             test-out/*.txt
 
   release:
-    if: startsWith(github.ref, 'refs/tags/v')
+    if: startsWith(github.ref, 'refs/tags/v') || github.ref == 'refs/heads/master'
+    concurrency: release
     needs: [host-tests, firmware, windows-flasher]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       - uses: actions/download-artifact@v4
         with:
           name: cyd-human-detector-firmware
           path: dist
-      - name: The tag matches the firmware version
+      # On master, a new FW_VERSION makes a new release. A tag made by hand works too.
+      - name: Which version
+        id: version
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
-          version=$(sed -n 's/#define FW_VERSION "\(.*\)"/\1/p' include/firmware_image.h)
-          test "v$version" = "${GITHUB_REF_NAME}" || { echo "Tag ${GITHUB_REF_NAME} but FW_VERSION is $version"; exit 1; }
+          tag="v$(sed -n 's/#define FW_VERSION "\(.*\)"/\1/p' include/firmware_image.h)"
+          if [[ "$GITHUB_REF" = refs/tags/* ]]; then
+            test "$tag" = "$GITHUB_REF_NAME" || { echo "Tag $GITHUB_REF_NAME but FW_VERSION is $tag"; exit 1; }
+          elif gh api "repos/$GITHUB_REPOSITORY/releases/tags/$tag" --silent 2> error; then
+            echo "$tag is out already"
+            # The flasher has its own version, and gets the firmware by itself: a new one goes into the same release
+            if ! git diff --quiet "$tag" HEAD -- prebuilt/Heartbeat-Flasher.exe; then
+              gh release upload "$tag" prebuilt/Heartbeat-Flasher.exe --clobber
+            fi
+            git diff --quiet "$tag" HEAD -- src include prebuilt/*.bin || echo "::warning::The firmware is newer than release $tag. To release it, raise FW_VERSION."
+            exit 0
+          elif ! grep -q "HTTP 404" error; then
+            cat error; exit 1
+          fi
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
       # With a key in include/update_key.h, detectors only install signed updates. The secret key is in the
       # repository's secrets: see docs/SIGNING.md.
       - name: Sign
+        if: steps.version.outputs.tag
         env:
           UPDATE_SIGNING_KEY: ${{ secrets.UPDATE_SIGNING_KEY }}
         run: |
@@ -160,11 +182,13 @@ jobs:
           python3 tools/sign_update.py sign dist/*.bin
           python3 tools/sign_update.py check dist/*.bin
       - name: Publish
+        if: steps.version.outputs.tag
         env:
           GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.version.outputs.tag }}
         run: |
           cp prebuilt/Heartbeat-Flasher.exe dist/
-          url="https://github.com/${GITHUB_REPOSITORY}/blob/${GITHUB_REF_NAME}"
+          url="https://github.com/${GITHUB_REPOSITORY}/blob/${TAG}"
           cat > notes.md <<EOF
           **On Windows:** download **Heartbeat-Flasher.exe** below, run it, plug the sensor in and click **Install**. It gets the newest firmware by itself. Windows may warn that it doesn't know the program, because it isn't signed: **More info > Run anyway**.
 
@@ -177,10 +201,10 @@ jobs:
           Free for personal use. Selling it needs permission: see the [license]($url/README.md#license). Other people's work in the firmware: [licenses]($url/docs/THIRD-PARTY-LICENSES.txt).
           EOF
           # The release may already exist (made by hand): then just replace its files with these.
-          if gh release view "${GITHUB_REF_NAME}" > /dev/null 2>&1; then
-            gh release upload "${GITHUB_REF_NAME}" dist/*.bin dist/*.exe --clobber
+          if gh release view "${TAG}" > /dev/null 2>&1; then
+            gh release upload "${TAG}" dist/*.bin dist/*.exe --clobber
           else
             # Drop --prerelease (and the line about it above) once a version has proven itself on real boards.
-            gh release create "${GITHUB_REF_NAME}" dist/Heartbeat-Flasher.exe dist/*.bin --prerelease \
-              --title "Heart beat sensor ${GITHUB_REF_NAME}" --notes-file notes.md
+            gh release create "${TAG}" dist/Heartbeat-Flasher.exe dist/*.bin --prerelease --target "$GITHUB_SHA" \
+              --title "Heart beat sensor ${TAG}" --notes-file notes.md
           fi
