@@ -21,7 +21,7 @@ You need Python, and this repository on your computer.
 3. Copy the secret key to two safe places.
 4. On GitHub, give it to the release builds: the repository's **Settings › Secrets and variables › Actions › New repository secret**, name `UPDATE_SIGNING_KEY`, and paste everything in the `.pem` file. GitHub doesn't show it again, not even to you.
 5. Raise `FW_VERSION` in `include/firmware_image.h`, and commit both files.
-6. Publish a release. GitHub signs both `.bin` files. If the secret is missing or is another key, the release stops instead of publishing files that detectors would refuse.
+6. Push to `master`. GitHub tests it, signs both `.bin` files and publishes the release by itself. If the secret is missing or is another key, the release stops instead of publishing files that detectors would refuse.
 
 Detectors start checking once they run that version. After that, use the `.bin` files from the **releases page** for updates: the ones in `prebuilt/` aren't signed. The Windows flasher works over USB, so it isn't affected.
 
